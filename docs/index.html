@@ -2,80 +2,152 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="See what is taking up space with Diskvale, an open-source Windows disk explorer. Watch the demo and download the v0.3.28 early preview for internal and external NTFS, exFAT and FAT32 drives.">
-  <meta name="theme-color" content="#101b21">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Diskvale — Disk space explorer for Windows · v0.3.29</title>
+  <meta name="description" content="Explore a color-coded map of your drive, find large files and compare scans. See the new Diskvale interface and download v0.3.29 for Windows.">
+  <meta name="theme-color" content="#0e1219">
   <link rel="canonical" href="https://colin-automates.github.io/Diskvale/">
+  <link rel="icon" href="media/diskvale-icon.svg" type="image/svg+xml">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Diskvale">
-  <meta property="og:title" content="Diskvale — See what is taking up space">
-  <meta property="og:description" content="An open-source Windows disk explorer. Explore a drive visually, find large files and compare snapshots. Download the v0.3.28 early preview.">
+  <meta property="og:title" content="Diskvale — See what’s taking up space">
+  <meta property="og:description" content="Explore the redesigned Windows disk explorer, watch the 30-second tour and download v0.3.29.">
   <meta property="og:url" content="https://colin-automates.github.io/Diskvale/">
-  <meta property="og:image" content="https://colin-automates.github.io/Diskvale/media/demo-poster.png">
-  <meta property="og:image:alt" content="Diskvale's native disk map with generated demo drive data">
+  <meta property="og:image" content="https://colin-automates.github.io/Diskvale/media/diskvale.png?v=0.3.29">
+  <meta property="og:image:alt" content="Diskvale’s new title bar and disk map showing a fictional studio drive">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Diskvale — See what is taking up space">
-  <meta name="twitter:description" content="An open-source Windows disk explorer. Watch the actual interface and download the v0.3.28 early preview. NTFS, exFAT or FAT32; administrator access required.">
-  <meta name="twitter:image" content="https://colin-automates.github.io/Diskvale/media/demo-poster.png">
-  <meta name="twitter:image:alt" content="Diskvale's native disk map with generated demo drive data">
-  <title>Diskvale — Windows disk explorer · v0.3.28 early preview</title>
-  <style>
-    :root { color-scheme: dark; font-family: "Segoe UI", system-ui, sans-serif; background: #101b21; color: #eaf4f2; }
-    * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100svh; }
-    main { width: min(1200px, 100%); margin: 0 auto; padding: 48px 24px 32px; }
-    header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
-    h1 { margin: 0; font-weight: 600; font-size: clamp(28px, 5vw, 42px); letter-spacing: -.04em; }
-    header p { margin: 0; color: #8be5d0; }
-    .intro { max-width: 800px; }
-    .intro h2 { margin: 0 0 12px; font-size: clamp(24px, 4vw, 34px); line-height: 1.2; font-weight: 600; }
-    p { line-height: 1.6; }
-    .intro p, .notice, figcaption { color: #b8ccd2; }
-    .release { color: #8be5d0; font-size: 14px; }
-    .requirements { margin: 16px 0 0; font-weight: 600; }
-    .notice { margin: 6px 0 0; font-size: 14px; }
-    figure { margin: 32px 0 0; }
-    figcaption { margin-top: 10px; font-size: 14px; line-height: 1.6; }
-    video { display: block; width: 100%; height: auto; background: #0d1419; border: 1px solid #30464f; border-radius: 14px; }
-    nav { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 24px; }
-    a { color: #8be5d0; text-underline-offset: 4px; }
-    nav a { display: inline-flex; align-items: center; justify-content: center; min-height: 46px; padding: 10px 20px; border: 1px solid #35505a; border-radius: 8px; text-decoration: none; }
-    nav a:first-child { background: #8be5d0; border-color: #8be5d0; color: #10262a; font-weight: 600; }
-    a:hover { filter: brightness(1.15); }
-    a:focus-visible, video:focus-visible { outline: 3px solid #65d0dc; outline-offset: 5px; }
-    footer { margin-top: 24px; color: #98adb7; font-size: 14px; line-height: 1.6; }
-    @media (max-width: 560px) { main { padding: 24px 16px; } header { display: block; } header p { margin-top: 8px; } nav a { flex: 1 1 auto; } }
-  </style>
+  <meta name="twitter:title" content="Diskvale — See what’s taking up space">
+  <meta name="twitter:description" content="Map your storage and find large files with Diskvale v0.3.29 for Windows.">
+  <meta name="twitter:image" content="https://colin-automates.github.io/Diskvale/media/diskvale.png?v=0.3.29">
+  <meta name="twitter:image:alt" content="Diskvale exploring a generated studio drive">
+  <link rel="stylesheet" href="site.css?v=0.3.29">
 </head>
 <body>
-  <main>
-    <header><h1>Diskvale</h1><p>Disk space, clearly.</p></header>
-    <section class="intro" aria-labelledby="benefit">
-      <p class="release">v0.3.28 · Early preview · Open source / MIT</p>
-      <h2 id="benefit">See what is taking up space.</h2>
-      <p>A native Windows disk explorer that turns an internal or external NTFS, exFAT or FAT32 drive into an interactive map. Find large files, explore file types, search, and compare saved scans.</p>
-    </section>
-    <nav aria-label="Project links">
-      <a href="https://github.com/colin-automates/Diskvale/releases/download/v0.3.28/Diskvale-windows-x64.zip">Download Windows ZIP · v0.3.28</a>
-      <a href="https://github.com/colin-automates/Diskvale/releases/tag/v0.3.28">Release notes &amp; EXE</a>
-      <a href="https://github.com/colin-automates/Diskvale">Source and documentation</a>
-      <a href="https://github.com/colin-automates/Diskvale/issues/new?template=bug_report.yml">Report a bug</a>
+  <header class="wrap">
+    <a class="brand" href="./"><img src="media/diskvale-icon.svg" alt="" width="36" height="36">Diskvale</a>
+    <nav aria-label="Project">
+      <a href="https://github.com/colin-automates/Diskvale/releases/tag/v0.3.29">Release notes</a>
+      <a class="source" href="https://github.com/colin-automates/Diskvale">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 3l-4 18"/></svg>GitHub
+      </a>
     </nav>
-    <p class="requirements">Early preview · Windows x64 · NTFS / exFAT / FAT32 · Administrator required</p>
-    <p class="notice">Windows 10/11 x64. Unsigned build: Windows may show an unknown-publisher warning. Extract the ZIP, open Diskvale.exe, then choose a drive and click Scan drive. Use Refresh drives for newly connected devices. No development tools needed.</p>
-    <figure>
-      <video controls playsinline preload="metadata" poster="media/demo-poster.png" width="1920" height="1080" aria-label="Diskvale product demo" aria-describedby="demo-caption">
-        <source src="media/diskvale-demo.mp4" type="video/mp4">
-        <a href="media/diskvale-demo.mp4">Download the demo video</a>
-      </video>
-      <figcaption id="demo-caption">30-second tour of the actual application using generated drive data. Counts and timings are illustrative, not benchmarks. The interface is retained in v0.3.28, which also supports external exFAT/FAT32 drives. <a href="media/diskvale-demo.mp4" download="Diskvale-Demo.mp4">Download video</a>. Music: <a href="https://opengameart.org/content/sirens-in-darkness">Sirens in Darkness by The Cynic Project</a>. Mouse clicks: <a href="https://opengameart.org/content/middle-mouse-click">1j01</a>. Both recordings are CC0.</figcaption>
+  </header>
+  <main class="wrap">
+    <section class="intro" aria-labelledby="title">
+      <div>
+        <h1 id="title">See what’s taking up <span>space.</span></h1>
+        <p>Explore a color-coded map of your drive, find large files and compare scans. Diskvale runs locally on your Windows PC.</p>
+      </div>
+      <div class="download">
+        <a class="primary" href="https://github.com/colin-automates/Diskvale/releases/download/v0.3.29/Diskvale-windows-x64.zip">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+          Download for Windows
+        </a>
+        <p>v0.3.29 · Early preview · x64 ZIP</p>
+      </div>
+    </section>
+    <figure aria-label="Diskvale in action">
+      <nav class="views" aria-label="Screenshots and video">
+        <a href="media/diskvale.png?v=0.3.29" data-view="map" aria-current="true"
+           data-alt="Map of a generated studio drive. Media uses 150.30 GB, followed by Backups at 130.10 GB."
+           data-caption="Larger blocks take up more space. Colors distinguish file categories.">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18m0-10h9"/></svg>Map
+        </a>
+        <a href="media/drives.png" data-view="drives"
+           data-alt="The drive picker shows capacity, usage and free space for four fictional drives."
+           data-caption="Compare free space across connected drives before you choose one to scan.">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="12" width="20" height="8" rx="2"/><path d="M2 14 5 5a2 2 0 0 1 2-1h10a2 2 0 0 1 2 1l3 9M6 16h.1m4 0h.1"/></svg>Drives
+        </a>
+        <a href="media/files.png" data-view="files"
+           data-alt="Files sorted by size. A 54.20 GB archive is at the top, followed by a 38.40 GB video."
+           data-caption="Sort by size or date. Press Ctrl+K in Diskvale to search by name, extension, size or age.">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h13M8 12h13M8 19h13M3 5h.3M3 12h.3M3 19h.3"/></svg>Files
+        </a>
+        <a href="media/types.png" data-view="types"
+           data-alt="File types ranked by space used. The 55 MP4 files account for 118.70 GB."
+           data-caption="See how much space a file type uses across the whole drive or within one folder.">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a9.1 9.1 0 1 0 11 11H10ZM14 2v8h8a9 9 0 0 0-8-8Z"/></svg>Types
+        </a>
+        <a href="media/diskvale-demo.mp4?v=0.3.29" class="watch" data-view="tour"
+           data-caption="Watch Diskvale explore a folder, find large videos and filter the map by category.">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 4 14 8-14 8z" fill="currentColor"/></svg><span>Watch<span class="long"> 30s</span> demo</span>
+        </a>
+      </nav>
+      <div class="stage">
+        <a id="full" href="media/diskvale.png?v=0.3.29" aria-label="Open full-size screenshot">
+          <img id="screen" src="media/diskvale.png?v=0.3.29" width="1600" height="900" fetchpriority="high"
+               alt="Diskvale’s disk map and custom title bar on a generated studio drive">
+        </a>
+        <video id="movie" hidden controls playsinline preload="none" poster="media/demo-poster.png?v=0.3.29" width="1920" height="1080" aria-label="30-second tour of Diskvale with on-screen instructions and music">
+          <source src="media/diskvale-demo.mp4?v=0.3.29" type="video/mp4">
+          <a href="media/diskvale-demo.mp4">Download the demo video</a>
+        </video>
+      </div>
+      <figcaption><span id="caption" aria-live="polite">Larger blocks take up more space. Colors distinguish file categories.</span><span>Generated demo data</span></figcaption>
     </figure>
-    <footer>
-      <p>NTFS uses an experimental index reader; exFAT/FAT32 uses a slower folder scan with deletion disabled. Unsupported or incomplete NTFS metadata returns an error; large scans can require substantial memory. Full-volume correctness and performance parity have not been established. Deletion uses best-effort identity checks and explicit confirmation.</p>
-      <p><a href="https://github.com/colin-automates/Diskvale/blob/main/docs/technical.md">Technical details &amp; safety limits</a> · <a href="https://github.com/colin-automates/Diskvale/blob/main/docs/build.md">Build from source</a> · <a href="https://github.com/colin-automates/Diskvale/blob/main/CONTRIBUTING.md">Contribute</a> · <a href="https://github.com/colin-automates/Diskvale/releases/download/v0.3.28/SHA256SUMS.txt">Checksums</a> · <a href="https://github.com/colin-automates/Diskvale/blob/main/CODE_SIGNING.md">Code signing policy</a></p>
-      <p>The current v0.3.28 download is unsigned; no production signing certificate is configured.</p>
-      <p>Snapshots and CSVs contain filenames and paths. Redact reports and screenshots; do not attach full drive captures by default.</p>
-    </footer>
+    <section class="details" aria-label="Installation and requirements">
+      <div>
+        <h2>Get started</h2>
+        <p>Extract the ZIP and open <strong>Diskvale.exe</strong>. Approve the administrator prompt, select a drive and click <strong>Scan</strong> next to its letter. Use <strong>Refresh drives</strong> to find a newly connected device.</p>
+        <p>Windows 10 or 11 x64 is required. This preview is unsigned, so Windows may show an unknown-publisher warning.</p>
+        <p class="links">
+          <a href="https://github.com/colin-automates/Diskvale/releases/download/v0.3.29/Diskvale.exe">Standalone EXE</a>
+          <a href="https://github.com/colin-automates/Diskvale/releases/download/v0.3.29/SHA256SUMS.txt">Checksums</a>
+          <a href="https://github.com/colin-automates/Diskvale/blob/main/CODE_SIGNING.md">Signing policy</a>
+        </p>
+      </div>
+      <div>
+        <h2>Supported drives</h2>
+        <p>Scan internal and external NTFS, exFAT and FAT32 drives. The experimental NTFS reader reports unsupported metadata. exFAT and FAT32 scans are read-only and can take longer.</p>
+        <p>Large drives may require substantial memory. Review the exact path before deleting. Snapshots and exports include file names and paths.</p>
+        <p class="links">
+          <a href="https://github.com/colin-automates/Diskvale/blob/main/docs/technical.md">Technical details and limits</a>
+          <a href="https://github.com/colin-automates/Diskvale/issues/new?template=bug_report.yml">Report a bug</a>
+        </p>
+      </div>
+    </section>
   </main>
+  <footer class="wrap">
+    <p>Diskvale · <a href="https://github.com/colin-automates/Diskvale/blob/main/LICENSE">MIT license</a> · <a href="https://github.com/colin-automates/Diskvale/blob/main/docs/build.md">Build from source</a> · <a href="https://github.com/colin-automates/Diskvale/blob/main/CONTRIBUTING.md">Contribute</a></p>
+    <p><a href="media/diskvale-demo.mp4?v=0.3.29" download="Diskvale-Demo.mp4">Download demo</a> · CC0 audio by <a href="https://opengameart.org/content/sirens-in-darkness">The Cynic Project</a> and <a href="https://opengameart.org/content/middle-mouse-click">1j01</a></p>
+  </footer>
+  <script>
+    const views = Array.from(document.querySelectorAll('[data-view]'));
+    const full = document.getElementById('full');
+    const screenImage = document.getElementById('screen');
+    const movie = document.getElementById('movie');
+    function showView(selected, play) {
+      const video = selected.dataset.view === 'tour';
+      for (const view of views) {
+        if (view === selected) view.setAttribute('aria-current', 'true');
+        else view.removeAttribute('aria-current');
+      }
+      full.hidden = video;
+      movie.hidden = !video;
+      if (video) {
+        if (play) movie.play().catch(() => { /* Native controls remain available. */ });
+      } else {
+        movie.pause();
+        screenImage.src = full.href = selected.href;
+        screenImage.alt = selected.dataset.alt;
+        full.setAttribute('aria-label', 'Open full-size screenshot. ' + selected.dataset.alt);
+      }
+      document.getElementById('caption').textContent = selected.dataset.caption;
+    }
+    for (const view of views) {
+      view.addEventListener('click', event => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        history.replaceState(null, '', '#' + view.dataset.view);
+        showView(view, true);
+      });
+    }
+    function readHash() {
+      const selected = views.find(view => '#' + view.dataset.view === location.hash);
+      showView(selected || views[0], false);
+    }
+    window.addEventListener('hashchange', readHash);
+    readHash();
+  </script>
 </body>
 </html>

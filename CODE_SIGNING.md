@@ -1,6 +1,6 @@
 # Code signing policy
 
-**Status: no production signing service or certificate is configured. Diskvale 0.3.28 is unsigned.** No signed release is advertised until its public EXE passes Windows signature verification.
+**Status: no production signing service or certificate is configured. Diskvale 0.3.29 is unsigned.** No signed release is advertised until its public EXE passes Windows signature verification.
 
 If a future Foundation application is approved, the proposed service would be: **Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).** Foundation certificates identify SignPath Foundation as the publisher. No Foundation certificate or active endorsement is currently in place.
 

@@ -37,7 +37,7 @@ Ancestor identity guards request directory-list access as well as attributes: [a
 
 ### Current scope
 
-Diskvale is an early release with an **experimental NTFS reader**. v0.3.28 scans whole local NTFS, exFAT and FAT32 drives, including external disks and removable USB drives. Arbitrary folders, network shares and other filesystems remain unsupported. Opening a folder in the map explores the existing drive index. Unsupported or malformed NTFS metadata returns an error instead of silently falling back to another scanner.
+Diskvale is an early release with an **experimental NTFS reader**. v0.3.29 scans whole local NTFS, exFAT and FAT32 drives, including external disks and removable USB drives. Arbitrary folders, network shares and other filesystems remain unsupported. Opening a folder in the map explores the existing drive index. Unsupported or malformed NTFS metadata returns an error instead of silently falling back to another scanner.
 
 Drive discovery runs in a background worker and includes ready fixed and removable media; it skips network and optical drives and suppresses Windows insert-media dialogs. **Refresh drives** discovers newly attached drives without blocking the UI or starting a scan. Filesystem choice is checked again at scan time. NTFS always uses the MFT reader. exFAT/FAT32 uses the parallel folder walker, skips reparse directories and symlinks, and reads file sizes and Windows allocation metadata without reading file contents. Unknown allocation and unreadable entries remain explicit; cancellation/read errors mark the result partial. The volume's serial, filesystem and capacity must still match at the end of the scan.
 

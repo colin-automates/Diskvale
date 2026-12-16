@@ -3186,8 +3186,8 @@ mod tests {
             ],
         };
         scan.nodes[0].children = vec![1, 7];
-        for i in 1..4 {
-            scan.nodes[i].children = vec![i + 1];
+        for (i, node) in scan.nodes.iter_mut().enumerate().take(4).skip(1) {
+            node.children = vec![i + 1];
         }
         scan.nodes[4].children = vec![5, 6];
         for (id, size) in [(5, 40u64), (6, 25), (7, 10)] {
@@ -5083,9 +5083,9 @@ mod tests {
                     ],
                 };
                 scan.nodes[0].children = vec![1, 2, 3];
-                for id in 1..=3 {
-                    scan.nodes[id].logical = id as u64 * 100;
-                    scan.nodes[id].allocated = id as u64 * 4096;
+                for (id, node) in scan.nodes.iter_mut().enumerate().skip(1) {
+                    node.logical = id as u64 * 100;
+                    node.allocated = id as u64 * 4096;
                 }
                 scan.finish();
                 let bytes: u64 = expected.iter().map(|&id| scan.nodes[id].size(metric)).sum();

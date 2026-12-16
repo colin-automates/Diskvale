@@ -52,7 +52,8 @@ BG = background()
 logo = Image.open(ROOT / "assets" / "brand" / "diskvale-logo.png").convert("RGBA")
 logo = logo.resize((642, 207), Image.Resampling.LANCZOS)
 preview = Image.open(SOURCE / "frame-0000.ppm").convert("RGB")
-preview_small = preview.resize((824, 464), Image.Resampling.LANCZOS)
+picker = Image.open(SOURCE / "drives.png").convert("RGB")
+preview_small = picker.resize((848, 477), Image.Resampling.LANCZOS)
 
 
 def badge(image, x=1600, y=20):
@@ -66,30 +67,26 @@ def intro(t):
     image = BG.copy()
     d = ImageDraw.Draw(image)
     image.paste(logo, (130, 222), logo)
-    d.text((158, 463), "Know what’s taking", font=font(58, True), fill=WHITE)
+    d.text((158, 463), "See what’s taking", font=font(58, True), fill=WHITE)
     d.text((158, 538), "up space.", font=font(58, True), fill=MINT)
-    d.text((161, 637), "A clearer view of your drive.", font=font(28), fill=MUTED)
+    d.text((161, 637), "Choose a drive to explore.", font=font(28), fill=MUTED)
     d.text((160, 932), "DISK EXPLORER FOR WINDOWS", font=font(19, True), fill=MUTED)
     shift = int(45 * (1 - min(t / 1.1, 1)) ** 3)
-    px, py = 962 + shift, 329
-    d.rounded_rectangle((px - 2, py - 47, px + 826, py + 466), radius=16,
-                        fill="#1C2931", outline="#3C5B65", width=2)
-    d.ellipse((px + 16, py - 30, px + 24, py - 22), fill=MINT)
-    d.text((px + 37, py - 40), "STUDIO DRIVE", font=font(18, True), fill=WHITE)
-    mask = Image.new("L", (824, 464), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, 823, 463), radius=10, fill=255)
-    image.paste(preview_small, (px, py), mask)
+    px, py = 926 + shift, 300
+    d.rounded_rectangle((px - 6, py - 6, px + 854, py + 483), radius=8,
+                        fill="#10161B", outline="#35505A", width=2)
+    image.paste(preview_small, (px, py))
     badge(image)
     return image
 
 
 CHAPTERS = [
-    (0, 4, "1", "Your drive at a glance", "See what’s taking up space."),
-    (4, 8.3, "2", "Explore any folder", "Open folders. Inspect name, size and location."),
-    (8.3, 12.2, "3", "Find the biggest files", "Browse your largest files."),
-    (12.2, 16.9, "4", "Search with precision", "Find large videos with ext:mp4 >1GB."),
-    (16.9, 21, "5", "Understand your file types", "Compare space used by each file type."),
-    (21, 25, "6", "Focus on what matters", "Isolate a category on the map."),
+    (0, 4, "1", "Read the disk map", "Larger blocks take up more space. Colors show file categories."),
+    (4, 8.3, "2", "Explore a folder", "Open Media to see how much space each video uses."),
+    (8.3, 12.2, "3", "Find the biggest files", "The largest file here is a 54.20 GB backup."),
+    (12.2, 16.9, "4", "Search by type and size", "Type ext:mp4 >1GB to find videos larger than 1 GB."),
+    (16.9, 21, "5", "Compare file types", "Here, 55 MP4 files take up 118.70 GB."),
+    (21, 25, "6", "Filter the map", "Select Media to see just the media files in each folder."),
 ]
 # Select the useful interactions and shorten holds; pointer motion keeps its
 # original speed. Every source frame comes from the audited synthetic UI capture.

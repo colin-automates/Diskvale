@@ -13,9 +13,60 @@ use std::{
 mod ui {
     include!("../src/ui.rs");
 
-    pub fn restrict_to_demo(app: &mut Canopy) {
+    pub fn demo(cc: &eframe::CreationContext<'_>, scan: &Scan) -> Canopy {
+        let mut app = Canopy::initial_state(cc, &[]);
+        app.path = scan.root.display().to_string();
+        // Match the packaged picker's layout (hide the development-only relaunch hint).
+        // This only changes layout. The recording process still requires a standard token.
+        app.elevated = true;
         #[cfg(windows)]
-        app.drives.clear();
+        {
+            let volume = scan
+                .stats
+                .volume_space
+                .as_ref()
+                .expect("demo drive capacity");
+            app.drives = [
+                ("Z:\\", "Studio", "NTFS", volume.capacity, volume.free),
+                (
+                    "D:\\",
+                    "Projects",
+                    "NTFS",
+                    2_000_000_000_000,
+                    918_000_000_000,
+                ),
+                (
+                    "E:\\",
+                    "Media library",
+                    "exFAT",
+                    500_000_000_000,
+                    36_000_000_000,
+                ),
+                (
+                    "F:\\",
+                    "Archive",
+                    "NTFS",
+                    4_000_000_000_000,
+                    3_280_000_000_000,
+                ),
+            ]
+            .into_iter()
+            .map(
+                |(root, label, filesystem, total, free)| scanner::windows::Drive {
+                    root: root.into(),
+                    label: label.into(),
+                    filesystem: filesystem.into(),
+                    total,
+                    free,
+                    serial: 0,
+                },
+            )
+            .collect();
+        }
+        app
+    }
+    pub fn open_demo(app: &mut Canopy, ctx: &egui::Context, snapshot: PathBuf) {
+        app.load_scan(ctx.clone(), snapshot);
     }
     pub fn ready(app: &Canopy) -> bool {
         app.scan.is_some() && app.receiver.is_none()
@@ -61,6 +112,8 @@ mod ui {
 
 struct Capture {
     app: ui::Canopy,
+    initial_snapshot: Option<PathBuf>,
+    still: Option<&'static str>,
     out: PathBuf,
     targets: HashMap<String, usize>,
     fps: usize,
@@ -104,6 +157,15 @@ fn painted_text(ctx: &egui::Context) -> Vec<(String, Rect)> {
 }
 
 impl Capture {
+    fn save_still(&self, image: &egui::ColorImage, name: &str) {
+        use eframe::icon_data::IconDataExt;
+        let data = egui::IconData {
+            width: image.width() as u32,
+            height: image.height() as u32,
+            rgba: image.pixels.iter().flat_map(|p| p.to_array()).collect(),
+        };
+        std::fs::write(self.out.join(name), data.to_png_bytes().unwrap()).unwrap();
+    }
     fn at(&self, seconds: f64) -> bool {
         self.index == (seconds * self.fps as f64).round() as usize
     }
@@ -327,6 +389,20 @@ impl eframe::App for Capture {
                 }
             })
         });
+        // Capture the real drive picker before opening the generated index.
+        if self.initial_snapshot.is_some() {
+            self.app.update(ctx, _frame);
+            if let Some(image) = screenshot {
+                self.save_still(&image, "drives.png");
+                ui::open_demo(&mut self.app, ctx, self.initial_snapshot.take().unwrap());
+                self.pending = false;
+            } else if ctx.cumulative_frame_nr() >= 3 && !self.pending {
+                self.pending = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+            }
+            ctx.request_repaint();
+            return;
+        }
         let received = screenshot.is_some();
         if let Some(image) = screenshot {
             assert_eq!(
@@ -334,6 +410,16 @@ impl eframe::App for Capture {
                 [1600, 900],
                 "capture must contain only the fixed app framebuffer"
             );
+            if let Some(name) = self.still.take() {
+                // Render the same instant again with the pointer for the movie.
+                self.save_still(&image, name);
+                self.app.update(ctx, _frame);
+                ui::assert_no_io(&self.app);
+                self.cursor(ctx);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+                ctx.request_repaint();
+                return;
+            }
             let mut rgb = Vec::with_capacity(image.pixels.len() * 3);
             for pixel in &image.pixels {
                 rgb.extend_from_slice(&pixel.to_array()[..3]);
@@ -419,12 +505,24 @@ impl eframe::App for Capture {
             );
             self.texts.insert(text.clone());
         }
-        self.cursor(ctx);
         if self.pending || received {
+            if self.still.is_none() {
+                self.cursor(ctx);
+            }
             ctx.request_repaint();
             return;
         }
         self.verify();
+        self.still = [
+            (0., "diskvale.png"),
+            (15.7, "files.png"),
+            (28.2, "types.png"),
+        ]
+        .into_iter()
+        .find_map(|(at, file)| self.at(at).then_some(file));
+        if self.still.is_none() {
+            self.cursor(ctx);
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
         self.pending = true;
         ctx.request_repaint();
@@ -450,8 +548,9 @@ fn main() -> eframe::Result {
         0,
         "Standard token required for demo capture"
     );
+    let snapshot_path = PathBuf::from(arg("--snapshot"));
     let snapshot: canopy::model::Scan =
-        serde_json::from_slice(&std::fs::read(arg("--snapshot")).unwrap()).unwrap();
+        serde_json::from_slice(&std::fs::read(&snapshot_path).unwrap()).unwrap();
     assert_eq!(snapshot.root.to_str(), Some("Z:\\"));
     assert!(
         snapshot
@@ -477,16 +576,17 @@ fn main() -> eframe::Result {
                 .with_min_inner_size([1600., 900.])
                 .with_max_inner_size([1600., 900.])
                 .with_position([40., 40.])
-                .with_resizable(false),
+                .with_resizable(false)
+                .with_active(false),
             renderer: eframe::Renderer::Glow,
             ..Default::default()
         },
         Box::new(move |cc| {
             cc.egui_ctx.set_pixels_per_point(1.0);
-            let mut app = ui::Canopy::new(cc);
-            ui::restrict_to_demo(&mut app);
             Ok(Box::new(Capture {
-                app,
+                app: ui::demo(cc, &snapshot),
+                initial_snapshot: Some(snapshot_path),
+                still: None,
                 out,
                 targets,
                 fps,

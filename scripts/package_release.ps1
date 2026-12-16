@@ -74,9 +74,10 @@ Source commit: $sourceCommit
 
 1. Extract this ZIP into a folder.
 2. Open Diskvale.exe and approve the Windows administrator prompt.
-3. Choose an NTFS, exFAT or FAT32 drive and click Scan drive.
+3. Choose an NTFS, exFAT or FAT32 drive. Click Scan next to its letter.
    For newly connected external drives, choose Refresh drives first.
    Use Rescan to refresh results. Opening the app does not start a scan.
+   Click Drives to choose another drive or return to your results.
 
 Windows 10/11 x64, a whole local drive and administrator access are required.
 No installer, development tools or separate Visual C++ runtime are needed.
@@ -89,7 +90,8 @@ parity with other tools have not been established.
 
 Map: explore storage visually. Double-click folders; Backspace goes up.
 Files: find the largest files. Types: see totals by extension.
-Search example: ext:mp4 >1GB. Ctrl+K focuses search.
+Press Ctrl+K and try ext:mp4 >1GB to find large videos.
+Drag the Diskvale logo to move the window. Double-click to maximize or restore.
 
 Delete actions ask you to confirm the exact target. If recycling is refused,
 permanent deletion requires a separate confirmation and cannot be undone.

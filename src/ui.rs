@@ -167,8 +167,24 @@ pub struct Canopy {
 
 impl Canopy {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        configure_ui(&cc.egui_ctx);
         let args: Vec<_> = std::env::args().collect();
+        let mut app = Self::initial_state(cc, &args);
+        #[cfg(windows)]
+        app.refresh_drives(cc.egui_ctx.clone());
+        if let Some(file) = args
+            .iter()
+            .position(|a| a == "--snapshot")
+            .and_then(|i| args.get(i + 1))
+        {
+            app.load_scan(cc.egui_ctx.clone(), PathBuf::from(file));
+        } else if args.iter().any(|a| a == "--auto-scan") {
+            app.start_scan(cc.egui_ctx.clone());
+        }
+        app
+    }
+    // Keep drive discovery out of setup so the demo can start with only synthetic devices.
+    fn initial_state(cc: &eframe::CreationContext<'_>, args: &[String]) -> Self {
+        configure_ui(&cc.egui_ctx);
         let path = args
             .iter()
             .position(|a| a == "--path")
@@ -179,7 +195,7 @@ impl Canopy {
                     .map(|drive| format!("{drive}\\"))
                     .unwrap_or_else(|_| "C:\\".into())
             });
-        let mut app = Self {
+        Self {
             io_job: None,
             generation: 0,
             scan_request: 0,
@@ -259,19 +275,7 @@ impl Canopy {
             drives: vec![],
             #[cfg(windows)]
             drive_receiver: None,
-        };
-        #[cfg(windows)]
-        app.refresh_drives(cc.egui_ctx.clone());
-        if let Some(file) = args
-            .iter()
-            .position(|a| a == "--snapshot")
-            .and_then(|i| args.get(i + 1))
-        {
-            app.load_scan(cc.egui_ctx.clone(), PathBuf::from(file));
-        } else if args.iter().any(|a| a == "--auto-scan") {
-            app.start_scan(cc.egui_ctx.clone());
         }
-        app
     }
     #[cfg(windows)]
     fn refresh_drives(&mut self, ctx: egui::Context) {

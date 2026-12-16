@@ -3,32 +3,34 @@
   <img src="assets/brand/diskvale-logo-on-light.png" alt="Diskvale" width="300">
 </picture>
 
-**An open-source Windows disk explorer that helps you see what is taking up space.**
+**An open-source disk explorer for Windows.**
 
-Diskvale turns a whole local drive into an interactive map, with large-file lists, file-type totals and search. It runs locally as a native Rust/egui application.
+See which folders take up the most space, find large files and compare saved scans. Diskvale runs locally and supports internal and external NTFS, exFAT and FAT32 drives.
 
-**v0.3.28 supports internal and external NTFS, exFAT and FAT32 drives.** NTFS uses the fast index reader; exFAT/FAT32 uses file and folder metadata. See [external drive scanning](#external-drives).
+**[Download v0.3.29 for Windows](https://github.com/colin-automates/Diskvale/releases/download/v0.3.29/Diskvale-windows-x64.zip)** · [Release notes](https://github.com/colin-automates/Diskvale/releases/tag/v0.3.29) · [Watch the 30-second demo](https://colin-automates.github.io/Diskvale/#tour)
 
-**[Download v0.3.28 for Windows](https://github.com/colin-automates/Diskvale/releases/download/v0.3.28/Diskvale-windows-x64.zip)** · [Release notes](https://github.com/colin-automates/Diskvale/releases/tag/v0.3.28) · [Watch the demo](https://colin-automates.github.io/Diskvale/)
+**Early preview · Windows 10/11 x64 · Administrator required.** The build is [unsigned](CODE_SIGNING.md). Windows may show an unknown-publisher warning.
 
-**Early preview · Windows 10/11 x64 · NTFS / exFAT / FAT32 · Administrator required.** The build is unsigned; Windows may show an unknown-publisher warning.
+[![Diskvale 0.3.29 showing the new title bar, folder tree and disk map on a generated studio drive](docs/media/diskvale.png)](https://colin-automates.github.io/Diskvale/#map)
 
-[Code signing policy](CODE_SIGNING.md) · No production signing certificate is configured; current downloads remain unsigned.
+**New in v0.3.29** — See free space across drives at startup. The new title bar keeps search and scan controls together. Drag the Diskvale logo to move the window, or double-click it to maximize or restore.
 
-![Diskvale exploring a generated studio drive](docs/media/diskvale.png)
+| [Drives](docs/media/drives.png) | [Files](docs/media/files.png) | [Types](docs/media/types.png) |
+| --- | --- | --- |
+| [![Drive picker with free space for each drive](docs/media/drives.png)](docs/media/drives.png) | [![Files sorted by size on disk](docs/media/files.png)](docs/media/files.png) | [![Storage totals by extension](docs/media/types.png)](docs/media/types.png) |
 
 ## Download and run
 
-| Download v0.3.28 | What you get |
+| Download v0.3.29 | What you get |
 | --- | --- |
-| [Windows x64 portable ZIP](https://github.com/colin-automates/Diskvale/releases/download/v0.3.28/Diskvale-windows-x64.zip) | Recommended: Diskvale.exe, quick-start guide, build provenance, MIT license and third-party notices. |
-| [Diskvale.exe](https://github.com/colin-automates/Diskvale/releases/download/v0.3.28/Diskvale.exe) | Standalone application, with no installer. |
-| [SHA-256 checksums](https://github.com/colin-automates/Diskvale/releases/download/v0.3.28/SHA256SUMS.txt) | Checksums for the exact release assets. |
-| [Source for this version](https://github.com/colin-automates/Diskvale/archive/refs/tags/v0.3.28.zip) | Source, tests, artwork and documentation at the release tag. |
+| [Windows x64 portable ZIP](https://github.com/colin-automates/Diskvale/releases/download/v0.3.29/Diskvale-windows-x64.zip) | Recommended: Diskvale.exe, quick-start guide, build provenance, MIT license and third-party notices. |
+| [Diskvale.exe](https://github.com/colin-automates/Diskvale/releases/download/v0.3.29/Diskvale.exe) | Standalone application, with no installer. |
+| [SHA-256 checksums](https://github.com/colin-automates/Diskvale/releases/download/v0.3.29/SHA256SUMS.txt) | Checksums for the exact release assets. |
+| [Source for this version](https://github.com/colin-automates/Diskvale/archive/refs/tags/v0.3.29.zip) | Source, tests, artwork and documentation at the release tag. |
 
 1. Download the ZIP and extract it into a folder.
 2. Open `Diskvale.exe` and approve the Windows administrator prompt.
-3. Select an NTFS, exFAT or FAT32 drive and click **Scan drive**. Use **Refresh drives** if you just connected it. Launching does not start a scan automatically.
+3. Choose a drive and click **Scan** with its drive letter. Use **Refresh drives** if you just connected it. Launching does not start a scan automatically.
 4. Explore **Map**, **Files** and **Types**. Use **Rescan** to refresh results.
 
 No Rust, Python, Node.js or separate Visual C++ runtime installation is needed to run the download. Check its version in the Ready status, **Scan notes**, or Windows Properties → Details. `BUILD_INFO.json` identifies the source commit and toolchain. In PowerShell, `Get-FileHash .\Diskvale.exe -Algorithm SHA256` lets you compare the EXE with `SHA256SUMS.txt`.
@@ -53,17 +55,17 @@ Deletion rechecks NTFS and volume identity, rejects reparse paths and holds ance
 
 ## External drives
 
-Connect and unlock the drive in Windows, open **Choose drive** (or the current drive menu), and use **Refresh drives** if it was attached after Diskvale opened. Select the drive and click **Scan drive**. Selecting or refreshing a drive never starts a scan automatically.
+Connect and unlock the drive in Windows. Click **Drives** from the results screen, then **Refresh drives** if necessary. Select the drive and click **Scan** with its drive letter. Selecting or refreshing a drive never starts a scan automatically.
 
 NTFS external drives use the same fast index reader as internal NTFS drives. exFAT/FAT32 drives use a slower metadata scan, with cancellation and explicit reporting of unreadable entries. Map, Files, Types, search, snapshots and CSV export work with these results. exFAT/FAT32 results are read-only inside Diskvale: deletion is disabled. Directory allocation and filesystem metadata are excluded from their file totals. Diskvale checks that the same volume is still available at the end and reports disconnections or detected volume changes as errors.
 
 ## Demo
 
-[![Play the Diskvale demo](docs/media/demo-poster.png)](https://colin-automates.github.io/Diskvale/)
+[![Watch Diskvale 0.3.29 in action](docs/media/demo-poster.png)](https://colin-automates.github.io/Diskvale/#tour)
 
-[Watch the 30-second video](https://colin-automates.github.io/Diskvale/) · [Download the MP4](https://colin-automates.github.io/Diskvale/media/diskvale-demo.mp4)
+[Watch the 30-second tour](https://colin-automates.github.io/Diskvale/#tour) · [Download the MP4](https://github.com/colin-automates/Diskvale/releases/download/v0.3.29/Diskvale-Demo.mp4) · [Reproduce the demo](tools/demo-video/README.md)
 
-The screenshot and tour use the actual application with **generated drive data**. File counts and timings shown are illustrative, not real-drive benchmarks. The demo shows the same interface; v0.3.28 also supports external exFAT/FAT32 drives and retains the NTFS scan improvements from v0.3.27. See the [performance validation](docs/scan-performance-candidate.md). [Demo source and rendering instructions](tools/demo-video/README.md).
+The screenshots and video show the app at 1600 × 900 with generated drives and files. Counts and sizes illustrate the interface. See the [performance validation](docs/scan-performance-candidate.md) for measured results.
 
 ## Documentation and feedback
 

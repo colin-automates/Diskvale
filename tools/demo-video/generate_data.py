@@ -96,7 +96,7 @@ folders = len(nodes) - files
 capacity = 1_000_000_000_000
 stats = dict(files=files, folders=folders, skipped_links=0, errors=0,
              unknown_allocations=0, shared_links=0, elapsed_seconds=0, cancelled=False,
-             engine="Synthetic demo index", notices=["DISKVALE_SYNTHETIC_DEMO_ONLY"],
+             engine="Synthetic demo index", filesystem="NTFS", notices=["DISKVALE_SYNTHETIC_DEMO_ONLY"],
              volume_space=dict(capacity=capacity, free=capacity - nodes[0]["allocated"],
                                free_at_start=capacity - nodes[0]["allocated"], captured_unix=NOW))
 scan = dict(root="Z:\\", nodes=nodes, stats=stats)
