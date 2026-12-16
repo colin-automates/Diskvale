@@ -472,13 +472,12 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Diskvale — Demo data",
         eframe::NativeOptions {
-            viewport: egui::ViewportBuilder::default()
+            viewport: ui::viewport(false)
                 .with_inner_size([1600., 900.])
                 .with_min_inner_size([1600., 900.])
                 .with_max_inner_size([1600., 900.])
                 .with_position([40., 40.])
-                .with_resizable(false)
-                .with_icon(ui::brand::window_icon()),
+                .with_resizable(false),
             renderer: eframe::Renderer::Glow,
             ..Default::default()
         },

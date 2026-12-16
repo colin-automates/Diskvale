@@ -88,14 +88,7 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Diskvale — Saved scan review",
         eframe::NativeOptions {
-            viewport: eframe::egui::ViewportBuilder::default()
-                .with_inner_size(if compact {
-                    [1050.0, 700.0]
-                } else {
-                    [1400.0, 900.0]
-                })
-                .with_min_inner_size([1050.0, 700.0])
-                .with_icon(ui::brand::window_icon()),
+            viewport: ui::viewport(compact),
             renderer: eframe::Renderer::Glow,
             ..Default::default()
         },

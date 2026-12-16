@@ -17,17 +17,27 @@ use std::{
 #[path = "ui/brand.rs"]
 pub mod brand;
 
-const BG: Color32 = Color32::from_rgb(17, 22, 27);
-const PANEL: Color32 = Color32::from_rgb(23, 29, 35);
-const RAISED: Color32 = Color32::from_rgb(29, 37, 43);
-const TEXT: Color32 = Color32::from_rgb(230, 237, 234);
-const TILE_INK: Color32 = Color32::from_rgb(8, 12, 16);
-const MUTED: Color32 = Color32::from_rgb(143, 160, 168);
-const ACCENT: Color32 = Color32::from_rgb(202, 235, 121);
-const BORDER: Color32 = Color32::from_rgb(44, 55, 62);
-const GROUPED: Color32 = Color32::from_rgb(43, 54, 65);
-const AMBER: Color32 = Color32::from_rgb(230, 159, 55);
-const FOLDER: Color32 = Color32::from_rgb(184, 197, 205);
+#[path = "ui/title_bar.rs"]
+mod title_bar;
+pub use title_bar::viewport;
+
+#[path = "ui/widgets.rs"]
+mod widgets;
+use widgets::{Icon, action, emphasis};
+
+const BG: Color32 = Color32::from_rgb(14, 18, 25);
+const PANEL: Color32 = Color32::from_rgb(20, 26, 35);
+const RAISED: Color32 = Color32::from_rgb(29, 37, 49);
+const TEXT: Color32 = Color32::from_rgb(237, 242, 249);
+const TILE_INK: Color32 = Color32::from_rgb(10, 20, 31);
+const MUTED: Color32 = Color32::from_rgb(158, 174, 194);
+const ACCENT: Color32 = Color32::from_rgb(112, 230, 201);
+const SELECTED: Color32 = Color32::from_rgb(26, 60, 61);
+const BORDER: Color32 = Color32::from_rgb(47, 59, 75);
+const GROUPED: Color32 = Color32::from_rgb(42, 55, 72);
+const AMBER: Color32 = Color32::from_rgb(255, 184, 95);
+const FOLDER: Color32 = Color32::from_rgb(245, 194, 104);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
     Folders,
@@ -97,6 +107,7 @@ pub struct Canopy {
     tree_pages: HashMap<usize, usize>,
     path: String,
     scan: Option<Arc<Scan>>,
+    show_drives: bool,
     current: usize,
     selected: Option<usize>,
     metric: Metric,
@@ -177,6 +188,7 @@ impl Canopy {
             tree_pages: HashMap::new(),
             path,
             scan: None,
+            show_drives: false,
             current: 0,
             selected: None,
             metric: Metric::Allocated,
@@ -278,6 +290,7 @@ impl Canopy {
             return;
         }
         self.scan_error = None;
+        self.message.clear();
         self.progress = Arc::new(Progress::default());
         self.progress.phase.store(3, Ordering::Relaxed);
         self.started = Instant::now();
@@ -520,6 +533,7 @@ impl Canopy {
             }
         }
         self.scan = Some(Arc::new(scan));
+        self.show_drives = false;
         self.scan_stale = false;
         self.delete_pending = None;
         self.loaded_at = Some(Instant::now());
@@ -621,6 +635,23 @@ impl Canopy {
         };
         Some(scan.nodes[id].size(self.metric) as i128 - old as i128)
     }
+    fn show_extension(&mut self, extension: &str) {
+        // Type totals already respect the query. An existing ext: predicate
+        // therefore selects the clicked extension and can stay untouched.
+        if !self.query.split_whitespace().any(|s| {
+            s.get(..4)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("ext:"))
+        }) {
+            if !self.query.is_empty() && !self.query.ends_with(char::is_whitespace) {
+                self.query.push(' ');
+            }
+            self.query.push_str("ext:");
+            self.query.push_str(extension);
+        }
+        self.view = View::Largest;
+        self.dirty = true;
+    }
+
     fn table(&mut self, ui: &mut egui::Ui, scan: &Arc<Scan>, height: f32) {
         use egui_extras::{Column, TableBuilder};
         if self.view == View::Types {
@@ -641,25 +672,23 @@ impl Canopy {
                 );
                 return;
             }
-            let share_width = if ui.available_width() < 900.0 {
-                140.0
-            } else {
-                230.0
-            };
+            let width = ui.available_width();
+            let tight = width < 720.;
+            let share_width = (width * 0.32).clamp(128., 400.);
             TableBuilder::new(ui)
-                .id_salt("file-types")
+                .id_salt(("file-types", tight))
                 .striped(true)
                 .resizable(true)
                 .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                .column(Column::remainder().at_least(180.0))
-                .column(Column::initial(110.0))
-                .column(Column::initial(120.0))
-                .column(Column::initial(110.0))
-                .column(Column::initial(share_width))
+                .column(Column::remainder().at_least(100.).clip(true))
+                .column(Column::initial(if tight { 90. } else { 140. }).clip(true))
+                .column(Column::initial(if tight { 90. } else { 126. }).clip(true))
+                .column(Column::initial(if tight { 64. } else { 94. }).clip(true))
+                .column(Column::initial(share_width).clip(true))
                 .min_scrolled_height(height)
                 .max_scroll_height(height)
                 .auto_shrink([false, false])
-                .header(26.0, |mut header| {
+                .header(32.0, |mut header| {
                     for title in [
                         "FILE TYPE",
                         "CATEGORY",
@@ -672,42 +701,56 @@ impl Canopy {
                         "SHARE OF FOLDER",
                     ] {
                         header.col(|ui| {
-                            ui.label(RichText::new(title).size(12.0).color(MUTED).strong());
+                            ui.label(RichText::new(title).font(emphasis(12.)).color(MUTED));
                         });
                     }
                 })
                 .body(|body| {
-                    body.rows(29.0, types.len(), |mut row| {
+                    body.rows(34.0, types.len(), |mut row| {
                         let (ext, size, files) = types[row.index()];
                         row.col(|ui| {
+                            ui.add_space(4.);
                             entry_icon(ui, false, color(ext));
-                            ui.add(egui::Label::new(RichText::new(ext).strong()).truncate());
+                            let label = RichText::new(ext).font(emphasis(14.));
+                            // The query language accepts one token per extension.
+                            // Named groups and whitespace cannot round-trip.
+                            if let Some(extension) = ext
+                                .strip_prefix('.')
+                                .filter(|s| !s.is_empty() && !s.contains(char::is_whitespace))
+                            {
+                                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                                if ui
+                                    .link(label.color(TEXT))
+                                    .on_hover_text(format!("Show {ext} files in this folder"))
+                                    .clicked()
+                                {
+                                    self.show_extension(extension);
+                                }
+                            } else {
+                                ui.add(egui::Label::new(label).truncate())
+                                    .on_hover_text(ext);
+                            }
                         });
                         row.col(|ui| {
                             let category = Category::from_extension(ext);
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(category.label()).size(12.0).color(MUTED),
+                                    RichText::new(category.label()).size(13.5).color(color(ext)),
                                 )
                                 .truncate(),
                             )
                             .on_hover_text(category.examples());
                         });
                         row.col(|ui| {
-                            ui.label(RichText::new(self.size(*size)).monospace().size(13.0));
+                            ui.label(RichText::new(self.size(*size)).font(emphasis(14.)));
                         });
                         row.col(|ui| {
-                            ui.label(RichText::new(count(*files)).monospace().size(13.0));
+                            ui.label(RichText::new(count(*files)).size(14.));
                         });
                         row.col(|ui| {
                             let share = *size as f32
                                 / scan.nodes[self.current].size(self.metric).max(1) as f32;
-                            ui.add(
-                                egui::ProgressBar::new(share)
-                                    .text(format!("{:.1}%", share * 100.0))
-                                    .fill(color(ext))
-                                    .desired_width(ui.available_width()),
-                            );
+                            widgets::share_cell(ui, share, color(ext));
                         });
                     });
                 });
@@ -733,44 +776,72 @@ impl Canopy {
             return;
         }
         let denominator = scan.nodes[self.current].size(self.metric).max(1) as f32;
-        let size_width = if ui.available_width() < 900.0 {
-            108.0
+        let width = ui.available_width();
+        let compact = width < 920.;
+        let tight = width < 720.;
+        let size_width = if tight {
+            90.
+        } else if compact {
+            102.
         } else {
-            126.0
+            122.
         };
-        TableBuilder::new(ui)
-            .id_salt("entries")
+        let last_column = !tight || self.baseline.is_some();
+        let mut table = TableBuilder::new(ui)
+            .id_salt(("entries", compact, tight, self.baseline.is_some()))
             .striped(true)
             .resizable(true)
             .sense(egui::Sense::click())
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-            .column(Column::remainder().at_least(180.0))
-            .column(Column::initial(size_width))
-            .column(Column::initial(size_width))
-            .column(Column::initial(112.0))
-            .column(Column::initial(92.0))
-            .column(Column::initial(if self.baseline.is_some() {
-                135.0
-            } else {
-                90.0
-            }))
+            .column(
+                Column::remainder()
+                    .at_least(if tight { 110. } else { 140. })
+                    .clip(true),
+            )
+            .column(Column::initial(size_width).clip(true))
+            .column(Column::initial(size_width).clip(true))
+            .column(
+                Column::initial(if tight {
+                    66.
+                } else if compact {
+                    104.
+                } else {
+                    152.
+                })
+                .clip(true),
+            )
+            .column(Column::initial(if compact { 88. } else { 104. }).clip(true));
+        if last_column {
+            table = table.column(
+                Column::initial(if tight {
+                    78.
+                } else if compact {
+                    95.
+                } else {
+                    114.
+                })
+                .clip(true),
+            );
+        }
+        table
             .min_scrolled_height(height)
             .max_scroll_height(height)
             .auto_shrink([false, false])
-            .header(26.0, |mut header| {
+            .header(32.0, |mut header| {
                 for (index, title) in [
                     "NAME / LOCATION",
                     "FILE SIZE",
                     "SIZE ON DISK",
-                    "SHARE OF FOLDER",
+                    if compact { "SHARE" } else { "SHARE OF FOLDER" },
                     "MODIFIED",
                     if self.baseline.is_some() {
                         "CHANGE"
                     } else {
-                        "FILES"
+                        "CATEGORY"
                     },
                 ]
                 .into_iter()
+                .take(if last_column { 6 } else { 5 })
                 .enumerate()
                 {
                     header.col(|ui| {
@@ -791,9 +862,8 @@ impl Canopy {
                                 .add(
                                     egui::Label::new(
                                         RichText::new(format!("{title}{arrow}"))
-                                            .size(12.0)
-                                            .color(if active { TEXT } else { MUTED })
-                                            .strong(),
+                                            .font(emphasis(12.0))
+                                            .color(if active { ACCENT } else { MUTED }),
                                     )
                                     .sense(egui::Sense::click()),
                                 )
@@ -815,9 +885,8 @@ impl Canopy {
                                 .add(
                                     egui::Label::new(
                                         RichText::new(format!("{title}{arrow}"))
-                                            .size(12.0)
-                                            .color(if active { TEXT } else { MUTED })
-                                            .strong(),
+                                            .font(emphasis(12.0))
+                                            .color(if active { ACCENT } else { MUTED }),
                                     )
                                     .sense(egui::Sense::click()),
                                 )
@@ -832,17 +901,18 @@ impl Canopy {
                                 self.map_key = None;
                             }
                         } else {
-                            ui.label(RichText::new(title).size(12.0).color(MUTED).strong());
+                            ui.label(RichText::new(title).font(emphasis(12.)).color(MUTED));
                         }
                     });
                 }
             })
             .body(|body| {
-                body.rows(42.0, rows.len(), |mut row| {
+                body.rows(44.0, rows.len(), |mut row| {
                     let id = rows[row.index()];
                     let node = &scan.nodes[id];
                     row.set_selected(self.selected == Some(id));
                     row.col(|ui| {
+                        ui.add_space(4.);
                         entry_icon(
                             ui,
                             node.directory,
@@ -852,12 +922,9 @@ impl Canopy {
                                 file_color(&node.name)
                             },
                         );
-                        let text = if node.directory {
-                            RichText::new(&node.name).strong()
-                        } else {
-                            RichText::new(&node.name)
-                        };
+                        let text = RichText::new(&node.name).font(emphasis(14.));
                         ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 1.;
                             ui.add(egui::Label::new(text).truncate())
                                 .on_hover_text(scan.path(id).display().to_string());
                             let parent = scan.relative_path(id);
@@ -869,11 +936,13 @@ impl Canopy {
                         });
                     });
                     row.col(|ui| {
-                        ui.label(
-                            RichText::new(self.size(node.logical))
-                                .monospace()
-                                .size(13.0),
-                        );
+                        ui.label(RichText::new(self.size(node.logical)).size(14.).color(
+                            if self.metric == Metric::Logical {
+                                TEXT
+                            } else {
+                                MUTED
+                            },
+                        ));
                     });
                     row.col(|ui| {
                         let allocated = if node.shared {
@@ -883,49 +952,60 @@ impl Canopy {
                         } else {
                             self.size(node.allocated)
                         };
-                        ui.label(RichText::new(allocated).monospace().size(13.0));
+                        ui.label(RichText::new(allocated).size(14.).color(
+                            if self.metric == Metric::Allocated {
+                                TEXT
+                            } else {
+                                MUTED
+                            },
+                        ));
                     });
                     row.col(|ui| {
                         let share = node.size(self.metric) as f32 / denominator;
-                        ui.add(
-                            egui::ProgressBar::new(share)
-                                .text(format!("{:.1}%", share * 100.0))
-                                .fill(Color32::from_rgb(73, 102, 120))
-                                .desired_width(100.0),
-                        );
+                        widgets::share_cell(ui, share, file_color(&node.name));
                     });
                     row.col(|ui| {
                         ui.label(
                             RichText::new(layout::modified_day(node.modified))
-                                .monospace()
                                 .size(13.0)
                                 .color(MUTED),
                         )
                         .on_hover_text("Date modified, UTC");
                     });
-                    row.col(|ui| {
-                        if let Some(delta) = self.delta(scan, id) {
-                            let text = if delta == 0 {
-                                "—".into()
-                            } else {
-                                format!(
+                    if last_column {
+                        row.col(|ui| {
+                            if let Some(delta) = self.delta(scan, id) {
+                                let text = if delta == 0 {
+                                    "—".into()
+                                } else {
+                                    format!(
                                     "{}{}",
                                     if delta > 0 { "+" } else { "−" },
                                     self.size(delta.unsigned_abs().min(u64::MAX as u128) as u64)
                                 )
-                            };
-                            ui.colored_label(
-                                if delta > 0 {
-                                    Color32::from_rgb(233, 174, 105)
-                                } else {
-                                    ACCENT
-                                },
-                                text,
-                            );
-                        } else {
-                            ui.label(RichText::new(count(node.files)).monospace().size(13.0));
-                        }
-                    });
+                                };
+                                ui.colored_label(
+                                    if delta > 0 {
+                                        Color32::from_rgb(233, 174, 105)
+                                    } else {
+                                        ACCENT
+                                    },
+                                    text,
+                                );
+                            } else {
+                                let category = Category::from_name(&node.name);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(category.label())
+                                            .size(13.)
+                                            .color(category_color(category)),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(category.examples());
+                            }
+                        });
+                    }
                     let response = row.response();
                     if response.clicked() {
                         self.select(id);
@@ -1061,30 +1141,49 @@ impl eframe::App for Canopy {
     }
 }
 fn configure_ui(ctx: &egui::Context) {
+    widgets::set_fonts(ctx);
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = BG;
     visuals.window_fill = PANEL;
+    visuals.window_corner_radius = 10.into();
+    visuals.menu_corner_radius = 8.into();
+    visuals.window_stroke = Stroke::new(1.0_f32, BORDER);
     visuals.extreme_bg_color = BG;
+    visuals.faint_bg_color = Color32::from_rgb(24, 31, 42);
     visuals.override_text_color = Some(TEXT);
-    visuals.selection.bg_fill = Color32::from_rgb(42, 54, 65);
-    visuals.selection.stroke = Stroke::new(1.0_f32, TEXT);
+    visuals.weak_text_color = Some(MUTED);
+    visuals.hyperlink_color = ACCENT;
+    visuals.selection.bg_fill = SELECTED;
+    visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT);
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER);
-    visuals.widgets.inactive.bg_fill = RAISED;
-    visuals.widgets.inactive.weak_bg_fill = RAISED;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER);
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(42, 55, 62);
-    visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(42, 55, 62);
-    visuals.widgets.active.bg_fill = Color32::from_rgb(48, 65, 80);
+    for (widget, fill, border) in [
+        (&mut visuals.widgets.inactive, RAISED, BORDER),
+        (
+            &mut visuals.widgets.hovered,
+            Color32::from_rgb(40, 52, 67),
+            MUTED,
+        ),
+        (&mut visuals.widgets.active, SELECTED, ACCENT),
+        (&mut visuals.widgets.open, SELECTED, ACCENT),
+    ] {
+        widget.bg_fill = fill;
+        widget.weak_bg_fill = fill;
+        widget.bg_stroke = Stroke::new(1.0_f32, border);
+        widget.corner_radius = 6.into();
+        widget.expansion = 0.0;
+    }
     ctx.set_visuals(visuals);
     let mut style = (*ctx.style()).clone();
     style.spacing.item_spacing = vec2(8.0, 4.0);
     style.spacing.button_padding = vec2(10.0, 5.0);
+    style.spacing.menu_margin = egui::Margin::same(8);
+    style.spacing.window_margin = egui::Margin::same(14);
     style
         .text_styles
         .insert(egui::TextStyle::Body, FontId::proportional(14.0));
     style
         .text_styles
-        .insert(egui::TextStyle::Button, FontId::proportional(14.0));
+        .insert(egui::TextStyle::Button, emphasis(13.5));
     ctx.set_style(style);
 }
 
@@ -1162,21 +1261,9 @@ fn tile_ink(fill: Color32) -> Color32 {
     }
 }
 fn entry_icon(ui: &mut egui::Ui, directory: bool, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), egui::Sense::hover());
-    if directory {
-        ui.painter().rect_filled(
-            Rect::from_min_size(rect.min + vec2(1.0, 2.0), vec2(6.0, 4.0)),
-            1,
-            color,
-        );
-        ui.painter().rect_filled(
-            Rect::from_min_size(rect.min + vec2(1.0, 5.0), vec2(12.0, 8.0)),
-            2,
-            color.gamma_multiply(0.85),
-        );
-    } else {
-        ui.painter().circle_filled(rect.center(), 3.0, color);
-    }
+    let (rect, _) = ui.allocate_exact_size(vec2(17.0, 17.0), egui::Sense::hover());
+    let icon = if directory { Icon::Folder } else { Icon::File };
+    icon.draw(ui.painter(), rect, color);
 }
 fn reveal(path: &std::path::Path) {
     #[cfg(windows)]

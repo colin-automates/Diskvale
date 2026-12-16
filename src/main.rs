@@ -18,15 +18,7 @@ fn main() -> eframe::Result {
     }
     let compact = std::env::args().any(|arg| arg == "--compact");
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_inner_size(if compact {
-                [1050.0, 700.0]
-            } else {
-                [1400.0, 900.0]
-            })
-            .with_min_inner_size([1050.0, 700.0])
-            .with_title(ui::brand::WINDOW_TITLE)
-            .with_icon(ui::brand::window_icon()),
+        viewport: ui::viewport(compact).with_title(ui::brand::WINDOW_TITLE),
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };

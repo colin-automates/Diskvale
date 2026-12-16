@@ -1,5 +1,8 @@
 use super::*;
 use egui::{Align2, Sense};
+use widgets::ButtonStyle::*;
+#[path = "overview.rs"]
+mod overview;
 
 impl Canopy {
     #[cfg(windows)]
@@ -25,7 +28,7 @@ impl Canopy {
                 .clicked()
             {
                 self.path = drive.root.display().to_string();
-                self.message = format!("Next scan target: {} ({})", self.path, drive.filesystem);
+                self.scan_error = None;
                 ui.close();
             }
         }
@@ -128,15 +131,27 @@ impl Canopy {
 
     fn search_field(&mut self, ui: &mut egui::Ui, width: f32) {
         ui.push_id("search-field", |ui| {
-            let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
-            ui.painter().rect_filled(rect, 4, BG);
+            let (rect, response) = ui.allocate_exact_size(vec2(width, 36.0), Sense::click());
+            ui.painter().rect_filled(rect, 8, BG);
+            Icon::Search.draw(
+                ui.painter(),
+                Rect::from_center_size(rect.left_center() + vec2(19., 0.), vec2(17., 17.)),
+                MUTED,
+            );
             let text_rect =
-                Rect::from_min_max(rect.min + vec2(10.0, 0.0), rect.max - vec2(64.0, 0.0));
+                Rect::from_min_max(rect.min + vec2(36.0, 0.0), rect.max - vec2(64.0, 0.0));
             let edit = ui.put(
                 text_rect,
                 egui::TextEdit::singleline(&mut self.query)
                     .id(egui::Id::new("global-search"))
-                    .hint_text("Search files…")
+                    .hint_text(
+                        RichText::new(if width < 360. {
+                            "Search files…"
+                        } else {
+                            "Search files by name, type, size or age…"
+                        })
+                        .color(MUTED),
+                    )
                     .font(FontId::proportional(14.0))
                     .vertical_align(egui::Align::Center)
                     .margin(0)
@@ -189,7 +204,7 @@ impl Canopy {
                 Stroke::new(1.0_f32, if response.hovered() { MUTED } else { BORDER })
             };
             ui.painter()
-                .rect_stroke(rect, 4, stroke, egui::StrokeKind::Inside);
+                .rect_stroke(rect, 8, stroke, egui::StrokeKind::Inside);
             edit.on_hover_ui(|ui| {
                 ui.set_max_width(420.0);
                 ui.label(RichText::new("Search files").strong());
@@ -217,271 +232,778 @@ impl Canopy {
         });
     }
 
-    fn header(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("brand").exact_height(52.0)
-            .frame(egui::Frame::new().fill(PANEL).inner_margin(egui::Margin::symmetric(14, 9)))
-            .show(ctx, |ui| { ui.horizontal(|ui| {
-                brand::header_mark(ui);
-                ui.label(RichText::new(brand::NAME).size(22.0).strong());
-                ui.add_space(6.0);
-                for (view,title) in [(View::Folders,"Map"),(View::Largest,"Files"),(View::Types,"Types")] {
-                    if ui.selectable_label(self.view==view,title).clicked() { self.view=view; self.dirty=true; }
+    fn cancel_button(&self, ui: &mut egui::Ui) {
+        let stopping = self.progress.cancelled();
+        if ui
+            .add_enabled(
+                !stopping,
+                egui::Button::new(if stopping { "Stopping…" } else { "Cancel" })
+                    .min_size(vec2(100., 36.)),
+            )
+            .clicked()
+        {
+            self.progress.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn open_snapshot(&mut self, ctx: &egui::Context) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Diskvale snapshot", &["json"])
+            .pick_file()
+        {
+            self.load_scan(ctx.clone(), path);
+        }
+    }
+
+    fn file_menu(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let response = action(ui, Icon::Folder, "Open / save", Standard);
+        egui::Popup::menu(&response).show(|ui| {
+            ui.set_min_width(186.);
+            if ui
+                .add_enabled(
+                    self.receiver.is_none(),
+                    egui::Button::new("Open saved scan…"),
+                )
+                .clicked()
+            {
+                ui.close();
+                self.open_snapshot(&ctx);
+            }
+            if let Some(scan) = self.scan.clone() {
+                if ui
+                    .add_enabled(self.io_job.is_none(), egui::Button::new("Save snapshot…"))
+                    .clicked()
+                {
+                    ui.close();
+                    self.save_snapshot(&scan, &ctx);
                 }
-                ui.add_space(8.0);
-                let width = (ui.available_width()-320.0).max(180.0);
-                self.search_field(ui, width);
+                if ui
+                    .add_enabled(self.io_job.is_none(), egui::Button::new("Export CSV…"))
+                    .clicked()
+                {
+                    ui.close();
+                    self.export_csv(&scan, &ctx);
+                }
+                if ui
+                    .add_enabled(
+                        self.io_job.is_none(),
+                        egui::Button::new("Compare snapshot…"),
+                    )
+                    .clicked()
+                {
+                    ui.close();
+                    self.load_baseline(&scan, &ctx);
+                }
+            }
+            ui.separator();
+            if ui.button("Compact window").clicked() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(1050.0, 700.0)));
+                ui.close();
+            }
+            if ui.button("Roomy window").clicked() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(1400.0, 900.0)));
+                ui.close();
+            }
+        });
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        if let Some(scan) = &self.scan
+            && !self.show_drives
+        {
+            if action(ui, Icon::Drive, "Drives", Quiet)
+                .on_hover_text("View connected drives without closing these results")
+                .clicked()
+            {
+                self.show_drives = true;
+            }
+            let new_target = !self
+                .path
+                .eq_ignore_ascii_case(&scan.root.display().to_string());
+            let space = (ui.available_width() - 366.).clamp(190., 540.);
+            self.search_field(ui, space);
+            #[cfg(windows)]
+            if self.show_drives {
+                self.refresh_drives(ctx.clone());
+            }
+            title_bar::right_actions(ui, |ui| {
                 if self.receiver.is_some() {
-                    let stopping=self.progress.cancelled();
-                    if ui.add_enabled(!stopping,egui::Button::new(if stopping {"Stopping…"} else {"Cancel"})).clicked() { self.progress.cancel.store(true,Ordering::Relaxed); }
+                    self.cancel_button(ui);
                 } else {
-                    let first=self.scan.is_none();
-                    let button=egui::Button::new(if first {RichText::new("Scan drive").color(BG).strong()} else {RichText::new("Rescan")});
-                    let button=if first {button.fill(ACCENT)} else {button};
-                    if ui.add(button).on_hover_text(format!("Scan {}. NTFS uses its index; exFAT/FAT32 scans folder metadata.",self.path)).clicked() { self.start_scan(ctx.clone()); }
+                    let label = if new_target {
+                        format!("Scan {}", self.path)
+                    } else {
+                        "Rescan".into()
+                    };
+                    if action(ui, Icon::Refresh, &label, Primary)
+                        .on_hover_text(format!("Scan {}", self.path))
+                        .clicked()
+                    {
+                        self.start_scan(ctx.clone());
+                    }
                 }
-                ui.menu_button("Open / save",|ui| {
-                    if ui.add_enabled(self.receiver.is_none(),egui::Button::new("Open saved scan…")).clicked() {
-                        ui.close();
-                        if let Some(path)=rfd::FileDialog::new().add_filter("Diskvale snapshot", &["json"]).pick_file() { self.load_scan(ctx.clone(),path); }
-                    }
-                    if let Some(scan)=self.scan.clone() {
-                        if ui.add_enabled(self.io_job.is_none(), egui::Button::new("Save snapshot…")).clicked() { ui.close(); self.save_snapshot(&scan, ctx); }
-                        if ui.add_enabled(self.io_job.is_none(), egui::Button::new("Export CSV…")).clicked() { ui.close(); self.export_csv(&scan, ctx); }
-                        if ui.add_enabled(self.io_job.is_none(), egui::Button::new("Compare snapshot…")).clicked() { ui.close(); self.load_baseline(&scan, ctx); }
-                    }
-                    ui.separator();
-                    if ui.button("Compact window").clicked() {ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(1050.0,700.0)));ui.close();}
-                    if ui.button("Roomy window").clicked() {ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(1400.0,900.0)));ui.close();}
-                });
-                egui::Frame::new().stroke(Stroke::new(1.0_f32,BORDER)).corner_radius(6).inner_margin(5).show(ui,|ui| {
-                    ui.label(RichText::new("Recycle Bin").size(12.0));
-                }).response.on_hover_text("Delete actions use the Recycle Bin. If Windows cannot recycle an item, permanent deletion requires a separate confirmation.");
-            }); });
+                self.file_menu(ui);
+                quick_guide(ui);
+            });
+        } else {
+            ui.separator();
+            ui.add_space(6.);
+            if self.show_drives {
+                if action(ui, Icon::Back, "Back to results", Quiet).clicked() {
+                    self.show_drives = false;
+                }
+            } else if self.search_focus
+                || !self.query.is_empty()
+                || ctx.memory(|m| m.has_focus(egui::Id::new("global-search")))
+            {
+                self.search_field(ui, (ui.available_width() - 265.).min(540.));
+            } else {
+                let subtitle = ui.add(
+                    egui::Label::new(RichText::new("Disk space explorer").size(14.).color(MUTED))
+                        .selectable(false),
+                );
+                title_bar::drag_region(ui, subtitle.rect);
+            }
+            title_bar::right_actions(ui, |ui| {
+                self.file_menu(ui);
+                quick_guide(ui);
+            });
+        }
+    }
+
+    fn storage(&mut self, ui: &mut egui::Ui, scan: &Scan) {
+        let root = scan.root.display().to_string();
+        let captured = scan.stats.volume_space.as_ref();
+        #[cfg(windows)]
+        let live = self
+            .drives
+            .iter()
+            .find(|d| root.eq_ignore_ascii_case(&d.root.display().to_string()));
+        let space = captured.map(|s| (s.capacity, s.free));
+        #[cfg(windows)]
+        let space = space.or_else(|| live.map(|d| (d.total, d.free)));
+        let filesystem = scan.stats.filesystem.as_deref();
+        #[cfg(windows)]
+        let filesystem = filesystem.or_else(|| live.map(|d| d.filesystem.as_str()));
+        let filesystem = filesystem.unwrap_or_default();
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 42.), Sense::click());
+        let p = ui.painter();
+        let edge = if response.hovered() || response.has_focus() {
+            MUTED
+        } else {
+            BORDER
+        };
+        p.rect(
+            rect,
+            8,
+            RAISED,
+            Stroke::new(1.0_f32, edge),
+            egui::StrokeKind::Inside,
+        );
+        Icon::Drive.draw(
+            p,
+            Rect::from_center_size(rect.left_center() + vec2(22., 0.), vec2(20., 20.)),
+            ACCENT,
+        );
+        let title = format!("Drive {}", root.trim_end_matches('\\'));
+        let mut job =
+            egui::text::LayoutJob::simple(title.clone(), emphasis(16.), TEXT, rect.width() - 127.);
+        job.wrap.max_rows = 1;
+        let galley = p.layout_job(job);
+        p.galley(
+            rect.left_center() + vec2(42., -galley.size().y * 0.5),
+            galley,
+            TEXT,
+        );
+        p.text(
+            rect.right_center() - vec2(37., 0.),
+            Align2::RIGHT_CENTER,
+            filesystem,
+            FontId::proportional(13.),
+            MUTED,
+        );
+        Icon::Down.draw(
+            p,
+            Rect::from_center_size(rect.right_center() - vec2(18., 0.), vec2(14., 14.)),
+            MUTED,
+        );
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Button,
+                true,
+                format!("{title}, choose drive"),
+            )
+        });
+        #[cfg(windows)]
+        let ctx = ui.ctx().clone();
+        #[cfg(windows)]
+        egui::Popup::menu(&response).show(|ui| self.drive_choices(ui, &ctx));
+        response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(format!(
+                "Viewing {root}. Choose the drive for your next scan."
+            ));
+        if let Some((total, free)) = space.filter(|(total, _)| *total > 0) {
+            let used = total.saturating_sub(free);
+            let fraction = used as f32 / total as f32;
+            let tint = if fraction > 0.90 { AMBER } else { ACCENT };
+            ui.add_space(9.);
+            let (box_rect, _) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 94.), Sense::hover());
+            let p = ui.painter();
+            let diameter = (box_rect.width() * 0.36).min(88.);
+            let center = box_rect.left_center() + vec2(diameter * 0.5 + 2., 0.);
+            let radius = diameter * 0.5 - 4.;
+            p.circle_stroke(center, radius - 3.5, Stroke::new(7.0_f32, BORDER));
+            if used > 0 {
+                let arc = (0..=80)
+                    .map(|i| {
+                        let angle = std::f32::consts::TAU * (i as f32 / 80. * fraction - 0.25);
+                        center + vec2(angle.cos(), angle.sin()) * radius
+                    })
+                    .collect();
+                p.add(egui::Shape::line(arc, Stroke::new(7.0_f32, tint)));
+            }
+            p.text(
+                center - vec2(0., 7.),
+                Align2::CENTER_CENTER,
+                format!("{:.0}%", fraction * 100.),
+                emphasis(18.),
+                TEXT,
+            );
+            p.text(
+                center + vec2(0., 11.),
+                Align2::CENTER_CENTER,
+                "used",
+                FontId::proportional(12.),
+                MUTED,
+            );
+            let right = box_rect.right_center() - vec2(2., 0.);
+            let x = box_rect.left() + diameter + 15.;
+            for (y, label, value, ink) in [
+                (-26., "Used", used, tint),
+                (0., "Free", free, TEXT),
+                (26., "Total", total, TEXT),
+            ] {
+                p.text(
+                    egui::pos2(x, center.y + y),
+                    Align2::LEFT_CENTER,
+                    label,
+                    FontId::proportional(13.),
+                    MUTED,
+                );
+                p.text(
+                    right + vec2(0., y),
+                    Align2::RIGHT_CENTER,
+                    self.size(value),
+                    emphasis(13.),
+                    ink,
+                );
+            }
+            ui.add_space(2.);
+            ui.label(RichText::new(if captured.is_some() {"Storage at scan time"} else {"Live storage · saved index"}).size(12.).color(MUTED))
+                .on_hover_text("The ring shows used space on the entire drive. Indexed files can account for less than the total used space.");
+        } else {
+            ui.label(RichText::new("Capacity unavailable").color(MUTED));
+        }
     }
 
     fn sidebar(&mut self, ctx: &egui::Context) {
+        let Some(scan) = self.scan.clone() else {
+            return;
+        };
         let compact = ctx.content_rect().width() < 1200.0;
-        egui::SidePanel::left("sidebar").default_width(if compact {238.0} else {280.0}).width_range(200.0..=440.0).resizable(true)
-            .frame(egui::Frame::new().fill(PANEL).inner_margin(12))
-            .show(ctx,|ui| {
-                ui.label(RichText::new("STORAGE").size(12.0).color(MUTED));
-                let scan=self.scan.clone();
-                let root=scan.as_ref().map_or(self.path.clone(),|s|s.root.display().to_string());
-                #[cfg(windows)]
-                let live=self.drives.iter().find(|d|root.eq_ignore_ascii_case(&d.root.display().to_string())).cloned();
-                #[cfg(not(windows))]
-                let live: Option<&()> = None;
-                let captured=scan.as_ref().and_then(|s|s.stats.volume_space.as_ref());
-                #[cfg(windows)]
-                let space=captured.map(|s|(s.capacity,s.free)).or_else(||live.as_ref().map(|d|(d.total,d.free)));
-                #[cfg(not(windows))]
-                let space=captured.map(|s|(s.capacity,s.free));
-                egui::Frame::new().fill(RAISED).stroke(Stroke::new(1.0_f32,BORDER)).corner_radius(7).inner_margin(10).show(ui,|ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        ui.menu_button(RichText::new(&root).size(21.0).strong(),|ui| {
-                        #[cfg(windows)]
-                        self.drive_choices(ui, ctx);
-                    }).response.on_hover_text("Choose the drive for the next scan. Current results keep their captured root.");
-                        #[cfg(windows)]
-                        let filesystem = scan.as_ref().and_then(|s| s.stats.filesystem.as_deref()).or_else(||live.as_ref().map(|d|d.filesystem.as_str())).unwrap_or("Drive");
-                        #[cfg(not(windows))]
-                        let filesystem = scan.as_ref().and_then(|s| s.stats.filesystem.as_deref()).unwrap_or("Drive");
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui| {ui.label(RichText::new(filesystem).size(12.0).color(MUTED));});
-                    });
-                    if let Some((total,free))=space {
-                        let used=total.saturating_sub(free); let fraction=free as f32/total.max(1) as f32;
-                        let tint=if fraction<0.10 {AMBER} else {Color32::from_rgb(104,147,174)};
-                        ui.label(format!("{} capacity",self.size(total)));
-                        ui.label(RichText::new(format!("{} free · {:.1}%",self.size(free),fraction*100.0)).color(tint));
-                        ui.add(egui::ProgressBar::new(used as f32/total.max(1) as f32).fill(tint).desired_height(6.0));
-                        ui.label(RichText::new(format!("{} used",self.size(used))).color(MUTED));
-                        if scan.is_some() {
-                            ui.label(RichText::new(if captured.is_some() {"Storage at scan time"} else {"Live storage · saved index"}).size(12.0).color(MUTED))
-                                .on_hover_text("A saved index without captured volume space cannot establish an unaccounted-space remainder.");
-                        }
-                    } else { ui.label(RichText::new("Capacity unavailable").color(MUTED)); }
-                    if let Some(scan)=&scan {ui.label(RichText::new(format!("{} files · {} folders",count(scan.stats.files),count(scan.stats.folders))).size(12.0).color(MUTED));}
-                });
-                if self.scan.is_none() {
-                    ui.add_space(10.0);
-                    #[cfg(windows)]
-                    ui.menu_button("Choose drive",|ui| {
-                        self.drive_choices(ui, ctx);
-                    });
-                    let _ = live;
-                    return;
-                }
-                let scan=scan.unwrap();
-                ui.add_space(10.0);
+        egui::SidePanel::left("sidebar")
+            .default_width(if compact { 250.0 } else { 290.0 })
+            .width_range(236.0..=440.0)
+            .resizable(true)
+            .frame(egui::Frame::new().fill(PANEL).inner_margin(14))
+            .show(ctx, |ui| {
+                self.storage(ui, &scan);
+                ui.add_space(12.);
+                ui.separator();
+                ui.add_space(10.);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("CONTENTS").size(12.0).color(MUTED));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui| {
-                        ui.menu_button("Options", |ui| {
-                            if ui.checkbox(&mut self.show_zero_entries, "Show zero-size entries").changed() {
-                                self.tree_dirty = true;
-                                self.scroll_selection = true;
-                            }
-                            ui.label(RichText::new("Entries with 0 B in the current size metric are hidden by default.").size(12.0).color(MUTED));
-                            ui.separator();
-                            if egui::ComboBox::from_id_salt("units").selected_text(format!("Units: {}",self.units.label())).width(83.0).show_ui(ui,|ui| {
-                                let old=self.units;ui.selectable_value(&mut self.units,Units::Decimal,"GB · decimal");ui.selectable_value(&mut self.units,Units::Binary,"GiB · binary");old!=self.units
-                            }).inner.unwrap_or(false) {self.map_key=None;}
-                        });
-                    });
-                });
-                let scope = &scan.nodes[self.current];
-                egui::Frame::new().fill(RAISED).corner_radius(4).inner_margin(6).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if let Some(parent) = scope.parent
-                            && ui.small_button("‹").on_hover_text(format!("Parent folder: {}", scan.path(parent).display())).clicked() {
-                                self.navigate(parent);
-                        }
-                        let available = ui.available_width();
-                        ui.allocate_ui_with_layout(vec2(available, 20.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(RichText::new(self.size(scope.size(self.metric))).size(12.0).monospace().color(MUTED));
-                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                ui.add(egui::Label::new(RichText::new(&scope.name).strong()).truncate())
-                                    .on_hover_text(scan.path(self.current).display().to_string());
+                    ui.label(RichText::new("Contents").font(emphasis(17.)));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let response = action(ui, Icon::Sliders, "Options", Quiet);
+                        egui::Popup::menu(&response)
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                            .show(|ui| {
+                                self.tree_options(ui);
                             });
-                        });
                     });
                 });
+                ui.add_space(4.);
+                let scope = &scan.nodes[self.current];
+                egui::Frame::new()
+                    .fill(SELECTED)
+                    .corner_radius(7)
+                    .inner_margin(8)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if let Some(parent) = scope.parent
+                                && ui
+                                    .small_button("‹")
+                                    .on_hover_text(format!(
+                                        "Parent folder: {}",
+                                        scan.path(parent).display()
+                                    ))
+                                    .clicked()
+                            {
+                                self.navigate(parent);
+                            }
+                            let available = ui.available_width();
+                            ui.allocate_ui_with_layout(
+                                vec2(available, 20.0),
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(self.size(scope.size(self.metric)))
+                                            .font(emphasis(13.))
+                                            .color(ACCENT),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            if self.current == 0 {
+                                                Icon::Drive.show(ui, 16., ACCENT);
+                                            }
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&scope.name)
+                                                        .font(emphasis(14.))
+                                                        .color(ACCENT),
+                                                )
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(
+                                                scan.path(self.current).display().to_string(),
+                                            );
+                                        },
+                                    );
+                                },
+                            );
+                        });
+                    });
                 ui.add_space(4.0);
-                self.sync_selection();
-                if self.tree_dirty {
-                    self.tree_dirty=false; self.tree_rows.clear();
-                    // Bound huge directory fan-out, but always retain selected ancestry.
-                    let selected_path=ancestor_set(&scan,self.selected.unwrap_or(self.current));
-                    let mut stack=vec![TreeRow::Entry{id:self.current,depth:0}];
-                    while let Some(row)=stack.pop() {
-                        if !matches!(row,TreeRow::Entry{id,..} if id==self.current) {self.tree_rows.push(row);}
-                        let TreeRow::Entry{id,depth}=row else {continue};
-                        if id!=self.current && !self.expanded.contains(&id) {continue;}
-                        let mut children:Vec<_>=scan.nodes[id].children.iter().copied()
-                            .filter(|child|self.show_zero_entries || scan.nodes[*child].size(self.metric)>0 || selected_path.contains(child)).collect();
-                        children.sort_unstable_by_key(|&id|std::cmp::Reverse(scan.nodes[id].size(self.metric)));
-                        let total=children.len();
-                        let page=*self.tree_pages.get(&id).unwrap_or(&0);
-                        let start=page.saturating_mul(TREE_FANOUT).min(total.saturating_sub(1));
-                        let mut visible:Vec<_>=children.iter().skip(start).take(TREE_FANOUT).copied().collect();
-                        for child in children.iter().copied().filter(|child|selected_path.contains(child)) { if !visible.contains(&child) { visible.push(child); } }
-                        // Pushed first so it pops last, after every visible child and its subtree.
-                        if total>visible.len() { stack.push(TreeRow::More{parent:id,depth:depth+1,hidden:total-visible.len(),next_page:if (page+1)*TREE_FANOUT>=total {0} else {page+1}}); }
-                        stack.extend(visible.into_iter().rev().map(|child|TreeRow::Entry{id:child,depth:depth+1}));
-                    }
-                }
-                let row_height=28.0;
-                let selected_index=self.tree_rows.iter().position(|row|matches!(row,TreeRow::Entry{id,..} if Some(*id)==self.selected));
-                let mut scroll=egui::ScrollArea::vertical().id_salt(("folder-tree",self.current)).auto_shrink([false,false]);
-                if self.scroll_selection && let Some(index)=selected_index {
-                    scroll=scroll.vertical_scroll_offset((index as f32*row_height-ui.available_height()*0.4).max(0.0));
-                } else if self.scroll_selection {
-                    scroll=scroll.vertical_scroll_offset(0.0);
-                }
-                self.scroll_selection=false;
-                let rows=self.tree_rows.clone();
-                if rows.is_empty() {
-                    ui.label(RichText::new(if scope.children.is_empty() {"This folder is empty."} else {"No entries with nonzero size."}).size(12.0).color(MUTED));
-                }
-                scroll.show_rows(ui,row_height,rows.len(),|ui,range| {
-                    for index in range {
-                        let (id,depth)=match rows[index] {
-                            TreeRow::Entry{id,depth}=>(id,depth),
-                            TreeRow::More{parent,depth,hidden,next_page}=>{
-                                let (rect,response)=ui.allocate_exact_size(vec2(ui.available_width(),row_height-2.0),Sense::click());
-                                if response.hovered() {ui.painter().rect_filled(rect,3,RAISED);}
-                                ui.painter().text(egui::pos2(rect.left()+21.0+tree_indent(depth.saturating_sub(1)),rect.center().y),Align2::LEFT_CENTER,format!("… {} more",count(hidden as u64)),FontId::proportional(12.0),MUTED);
-                                if response.clicked() {
-                                    self.tree_pages.insert(parent,next_page);
-                                    self.tree_dirty=true;
-                                }
-                                response.on_hover_text(format!("Show the next page of up to {TREE_FANOUT} direct children, including empty folders. The last page cycles to the first."));
-                                continue;
-                            }
-                        };
-                        let node=&scan.nodes[id];
-                        let (rect,response)=ui.allocate_exact_size(vec2(ui.available_width(),row_height-2.0),Sense::click());
-                        let share=node.size(self.metric) as f32/node.parent.map_or(node.size(self.metric).max(1),|p|scan.nodes[p].size(self.metric).max(1)) as f32;
-                        if response.hovered() || self.selected==Some(id) {ui.painter().rect_filled(rect,3,RAISED);}
-                        let bar=Rect::from_min_size(egui::pos2(rect.right()-74.0,rect.bottom()-4.0),vec2(70.0*share.clamp(0.0,1.0),3.0));
-                        // Files wear their map colour, so the tree reads like the map.
-                        ui.painter().rect_filled(bar,0,if node.directory {Color32::from_rgb(64,83,97)} else {file_color(&node.name)});
-                        if self.selected==Some(id) {ui.painter().rect_stroke(rect,3,Stroke::new(1.0_f32,ACCENT),egui::StrokeKind::Inside);}
-                        let x=rect.left()+4.0+tree_indent(depth.saturating_sub(1));
-                        let chevron=Rect::from_min_size(egui::pos2(x,rect.top()),vec2(14.0,rect.height()));
-                        if node.directory && !node.children.is_empty() {
-                            let c=chevron.center(); let points=if self.expanded.contains(&id){vec![c+vec2(-4.0,-2.0),c+vec2(4.0,-2.0),c+vec2(0.0,3.0)]}else{vec![c+vec2(-2.0,-4.0),c+vec2(-2.0,4.0),c+vec2(3.0,0.0)]}; ui.painter().add(egui::Shape::convex_polygon(points,MUTED,Stroke::NONE));
-                            if ui.interact(chevron,ui.id().with(("expand",id)),Sense::click()).clicked() {
-                                if !self.expanded.remove(&id) {self.expanded.insert(id);} self.tree_dirty=true;
-                            }
-                        }
-                        let title=if id==0 {scan.root.display().to_string()} else {node.name.clone()};
-                        let mut job=egui::text::LayoutJob::simple(title,FontId::proportional(13.0),if node.directory {TEXT} else {MUTED},(rect.width()-(x-rect.left())-105.0).max(16.0));
-                        job.wrap.max_rows=1;
-                        ui.painter().galley(egui::pos2(x+17.0,rect.top()+5.0),ui.painter().layout_job(job),TEXT);
-                        ui.painter().text(egui::pos2(rect.right()-5.0,rect.center().y),Align2::RIGHT_CENTER,self.size(node.size(self.metric)),FontId::monospace(12.0),MUTED);
-                        if response.double_clicked() && node.directory {self.navigate(id);}
-                        else if response.clicked() && response.interact_pointer_pos().is_some_and(|p|p.x>chevron.right()) {self.select(id);}
-                        response.on_hover_text(format!("{}\n{} · {:.2}% of parent",scan.path(id).display(),self.size(node.size(self.metric)),share*100.0));
-                    }
-                });
+                self.prepare_tree(&scan);
+                self.folder_tree(ui, &scan);
             });
     }
 
+    fn tree_options(&mut self, ui: &mut egui::Ui) {
+        ui.set_width(236.);
+        if ui
+            .checkbox(&mut self.show_zero_entries, "Show zero-size entries")
+            .changed()
+        {
+            self.tree_dirty = true;
+            self.scroll_selection = true;
+        }
+        ui.label(
+            RichText::new("Show items that use 0 B in the selected size measure.")
+                .size(12.)
+                .color(MUTED),
+        );
+        ui.separator();
+        if egui::ComboBox::from_id_salt("units")
+            .selected_text(format!("Units: {}", self.units.label()))
+            .width(83.0)
+            .show_ui(ui, |ui| {
+                let old = self.units;
+                ui.selectable_value(&mut self.units, Units::Decimal, "GB · decimal");
+                ui.selectable_value(&mut self.units, Units::Binary, "GiB · binary");
+                old != self.units
+            })
+            .inner
+            .unwrap_or(false)
+        {
+            self.map_key = None;
+        }
+    }
+    fn prepare_tree(&mut self, scan: &Scan) {
+        self.sync_selection();
+        if self.tree_dirty {
+            self.tree_dirty = false;
+            self.tree_rows.clear();
+            // Bound huge directory fan-out, but always retain selected ancestry.
+            let selected_path = ancestor_set(scan, self.selected.unwrap_or(self.current));
+            let mut stack = vec![TreeRow::Entry {
+                id: self.current,
+                depth: 0,
+            }];
+            while let Some(row) = stack.pop() {
+                if !matches!(row,TreeRow::Entry{id,..} if id==self.current) {
+                    self.tree_rows.push(row);
+                }
+                let TreeRow::Entry { id, depth } = row else {
+                    continue;
+                };
+                if id != self.current && !self.expanded.contains(&id) {
+                    continue;
+                }
+                let mut children: Vec<_> = scan.nodes[id]
+                    .children
+                    .iter()
+                    .copied()
+                    .filter(|child| {
+                        self.show_zero_entries
+                            || scan.nodes[*child].size(self.metric) > 0
+                            || selected_path.contains(child)
+                    })
+                    .collect();
+                children.sort_unstable_by_key(|&id| {
+                    std::cmp::Reverse(scan.nodes[id].size(self.metric))
+                });
+                let total = children.len();
+                let page = *self.tree_pages.get(&id).unwrap_or(&0);
+                let start = page
+                    .saturating_mul(TREE_FANOUT)
+                    .min(total.saturating_sub(1));
+                let mut visible: Vec<_> = children
+                    .iter()
+                    .skip(start)
+                    .take(TREE_FANOUT)
+                    .copied()
+                    .collect();
+                for child in children
+                    .iter()
+                    .copied()
+                    .filter(|child| selected_path.contains(child))
+                {
+                    if !visible.contains(&child) {
+                        visible.push(child);
+                    }
+                }
+                // Pushed first so it pops last, after every visible child and its subtree.
+                if total > visible.len() {
+                    stack.push(TreeRow::More {
+                        parent: id,
+                        depth: depth + 1,
+                        hidden: total - visible.len(),
+                        next_page: if (page + 1) * TREE_FANOUT >= total {
+                            0
+                        } else {
+                            page + 1
+                        },
+                    });
+                }
+                stack.extend(visible.into_iter().rev().map(|child| TreeRow::Entry {
+                    id: child,
+                    depth: depth + 1,
+                }));
+            }
+        }
+    }
+    fn folder_tree(&mut self, ui: &mut egui::Ui, scan: &Scan) {
+        let row_height = 32.0;
+        ui.spacing_mut().item_spacing.y = 2.;
+        let selected_index = self
+            .tree_rows
+            .iter()
+            .position(|row| matches!(row,TreeRow::Entry{id,..} if Some(*id)==self.selected));
+        let mut scroll = egui::ScrollArea::vertical()
+            .id_salt(("folder-tree", self.current))
+            .auto_shrink([false, false]);
+        if self.scroll_selection
+            && let Some(index) = selected_index
+        {
+            scroll = scroll.vertical_scroll_offset(
+                (index as f32 * row_height - ui.available_height() * 0.4).max(0.0),
+            );
+        } else if self.scroll_selection {
+            scroll = scroll.vertical_scroll_offset(0.0);
+        }
+        self.scroll_selection = false;
+        if self.tree_rows.is_empty() {
+            ui.label(
+                RichText::new(if scan.nodes[self.current].children.is_empty() {
+                    "This folder is empty."
+                } else {
+                    "No entries with nonzero size."
+                })
+                .size(12.0)
+                .color(MUTED),
+            );
+        }
+        scroll.show_rows(ui, row_height - 2., self.tree_rows.len(), |ui, range| {
+            for index in range {
+                let (id, depth) = match self.tree_rows[index] {
+                    TreeRow::Entry { id, depth } => (id, depth),
+                    TreeRow::More {
+                        parent,
+                        depth,
+                        hidden,
+                        next_page,
+                    } => {
+                        let (rect, response) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), row_height - 2.0),
+                            Sense::click(),
+                        );
+                        if response.hovered() {
+                            ui.painter().rect_filled(rect, 3, RAISED);
+                        }
+                        ui.painter().text(
+                            egui::pos2(
+                                rect.left() + 21.0 + tree_indent(depth.saturating_sub(1)),
+                                rect.center().y,
+                            ),
+                            Align2::LEFT_CENTER,
+                            format!("… {} more", count(hidden as u64)),
+                            FontId::proportional(12.0),
+                            MUTED,
+                        );
+                        if response.clicked() {
+                            self.tree_pages.insert(parent, next_page);
+                            self.tree_dirty = true;
+                        }
+                        response.on_hover_text(format!(
+                            "Next {TREE_FANOUT} items. The last page returns to the first."
+                        ));
+                        continue;
+                    }
+                };
+                self.tree_entry(ui, scan, id, depth, row_height - 2.);
+            }
+        });
+    }
+    fn tree_entry(&mut self, ui: &mut egui::Ui, scan: &Scan, id: usize, depth: usize, height: f32) {
+        let node = &scan.nodes[id];
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+        let share = node.size(self.metric) as f32
+            / node.parent.map_or(node.size(self.metric).max(1), |p| {
+                scan.nodes[p].size(self.metric).max(1)
+            }) as f32;
+        let selected = self.selected == Some(id);
+        let p = ui.painter();
+        if selected || response.hovered() {
+            p.rect_filled(rect, 5, if selected { SELECTED } else { RAISED });
+        }
+        let right = rect.right() - 6.;
+        let ink = if selected { ACCENT } else { MUTED };
+        let size = p.layout_no_wrap(
+            self.size(node.size(self.metric)),
+            FontId::proportional(13.),
+            ink,
+        );
+        let label_end = right - size.size().x - 8.;
+        p.galley(
+            egui::pos2(
+                right - size.size().x,
+                rect.center().y - size.size().y * 0.5 - 1.,
+            ),
+            size,
+            ink,
+        );
+        let bar = Rect::from_min_size(egui::pos2(right - 60., rect.bottom() - 5.), vec2(60., 2.));
+        widgets::meter(
+            p,
+            bar,
+            share,
+            if node.directory {
+                ACCENT
+            } else {
+                file_color(&node.name)
+            },
+        );
+        let indent =
+            tree_indent(depth.saturating_sub(1)).min((label_end - rect.left() - 85.).max(0.));
+        let x = rect.left() + 2. + indent;
+        let chevron = Rect::from_min_size(egui::pos2(x, rect.top()), vec2(16., rect.height()));
+        if node.directory && !node.children.is_empty() {
+            let c = chevron.center();
+            let points = if self.expanded.contains(&id) {
+                vec![c + vec2(-3.5, -2.), c + vec2(0., 1.5), c + vec2(3.5, -2.)]
+            } else {
+                vec![c + vec2(-1.5, -3.5), c + vec2(2., 0.), c + vec2(-1.5, 3.5)]
+            };
+            p.add(egui::Shape::line(points, Stroke::new(1.4_f32, MUTED)));
+            if ui
+                .interact(chevron, ui.id().with(("expand", id)), Sense::click())
+                .clicked()
+            {
+                if !self.expanded.remove(&id) {
+                    self.expanded.insert(id);
+                }
+                self.tree_dirty = true;
+            }
+        }
+        let (icon, color) = if node.directory {
+            (Icon::Folder, FOLDER)
+        } else {
+            (Icon::File, file_color(&node.name))
+        };
+        icon.draw(
+            p,
+            Rect::from_center_size(chevron.right_center() + vec2(12., 0.), vec2(16., 16.)),
+            color,
+        );
+        let left = x + 43.;
+        let mut job = egui::text::LayoutJob::simple(
+            node.name.clone(),
+            FontId::proportional(14.),
+            TEXT,
+            (label_end - left).max(1.),
+        );
+        job.wrap.max_rows = 1;
+        let galley = p.layout_job(job);
+        p.galley(
+            egui::pos2(left, rect.center().y - galley.size().y * 0.5),
+            galley,
+            TEXT,
+        );
+        if response.double_clicked() && node.directory {
+            self.navigate(id);
+        } else if response.clicked()
+            && response
+                .interact_pointer_pos()
+                .is_some_and(|p| p.x > chevron.right())
+        {
+            self.select(id);
+        }
+        response.on_hover_text(format!(
+            "{}\n{} · {:.2}% of parent",
+            scan.path(id).display(),
+            self.size(node.size(self.metric)),
+            share * 100.0
+        ));
+    }
     fn actions(&mut self, ui: &mut egui::Ui, scan: &Arc<Scan>) {
         // Navigation gets the full width. Whole ancestors collapse into a menu
         // instead of a scroller starting halfway through a folder name.
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(
-                    self.current != 0,
-                    egui::Button::new("Up").min_size(vec2(0.0, 28.0)),
-                )
+                .add_enabled_ui(self.current != 0, |ui| action(ui, Icon::Up, "Up", Quiet))
+                .inner
                 .on_hover_text("Parent folder · Backspace")
                 .clicked()
             {
                 self.navigate(scan.nodes[self.current].parent.unwrap_or(0));
             }
+            ui.separator();
             self.breadcrumbs(ui, scan);
-        });
-        ui.horizontal_wrapped(|ui| {
-            let node = &scan.nodes[self.current];
-            let folder = self.current != 0;
-            let (allocated_title, logical_title) = if folder {("Folder size on disk", "Folder file size")} else {("Size on disk", "File size")};
-            let title = match self.metric { Metric::Allocated => allocated_title, Metric::Logical => logical_title };
-            let previous = self.metric;
-            egui::ComboBox::from_id_salt("area-metric")
-                .selected_text(format!("{title} · {}", self.size(node.size(self.metric))))
-                .width(if folder {260.0} else {220.0})
-                .show_ui(ui, |ui| {
-                    for (metric, title, size) in [(Metric::Allocated, allocated_title, node.allocated), (Metric::Logical, logical_title, node.logical)] {
-                        ui.selectable_value(&mut self.metric, metric, format!("{title} · {}", self.units.format(size)));
-                    }
-                }).response.on_hover_text(if folder {
-                    "Totals for files inside this folder, including subfolders. Folder size on disk counts physical space once for shared hard links. Folder file size sums the bytes a program would read at every path. Area follows the selected measure; sparse, compressed, resident and cloud files can differ between the two."
-                } else {
-                    "Area follows this size measure. Size on disk counts physical space once for shared hard links. File size counts the bytes a program would read at every path. Sparse, compressed, resident and cloud files can differ between the two."
-                });
-            if previous != self.metric { self.invalidate_metric(); self.tree_dirty = true; }
-            if self.view == View::Folders {
-                self.map_options(ui);
+            let scope = &scan.nodes[self.current];
+            let files = count(scope.files);
+            let summary = if self.filter_receiver.is_some() {
+                "Filtering…".to_owned()
+            } else if let Some(matches) = &self.matching_files {
+                format!("{} of {files} files", count(matches[self.current]))
             } else {
-                let dated=self.by_modified && self.view!=View::Types;
-                if ui.small_button(match (dated,self.descending) {(true,true)=>"Newest first",(true,false)=>"Oldest first",(false,true)=>"Largest first",(false,false)=>"Smallest first"}).clicked() {self.descending = !self.descending;self.dirty=true;}
+                format!("{files} files")
+            };
+            if ui.available_width() > 184. {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(summary).size(13.).color(MUTED));
+                });
             }
         });
+        ui.add_space(2.);
+        ui.horizontal(|ui| {
+            let tight = ui.available_width() < 695.;
+            egui::Frame::new()
+                .fill(PANEL)
+                .corner_radius(8)
+                .inner_margin(3)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.;
+                        if tight {
+                            ui.spacing_mut().button_padding.x = 4.;
+                        }
+                        for (view, icon, title) in [
+                            (View::Folders, Icon::Map, "Map"),
+                            (View::Largest, Icon::Files, "Files"),
+                            (View::Types, Icon::Types, "Types"),
+                        ] {
+                            if action(ui, icon, title, Tab(self.view == view)).clicked() {
+                                self.view = view;
+                                self.dirty = true;
+                            }
+                        }
+                    });
+                });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if tight {
+                    ui.spacing_mut().button_padding.x = 6.;
+                }
+                if self.view == View::Folders {
+                    self.map_options(ui);
+                } else {
+                    let dated = self.by_modified && self.view != View::Types;
+                    let title = match (dated, self.descending) {
+                        (true, true) => "Newest first",
+                        (true, false) => "Oldest first",
+                        (false, true) => "Largest first",
+                        (false, false) => "Smallest first",
+                    };
+                    if ui
+                        .add(egui::Button::new(title).min_size(vec2(104., 32.)))
+                        .clicked()
+                    {
+                        self.descending = !self.descending;
+                        self.dirty = true;
+                    }
+                }
+                self.metric_picker(ui, scan);
+            });
+        });
+        ui.add_space(6.);
+    }
+
+    fn metric_picker(&mut self, ui: &mut egui::Ui, scan: &Scan) {
+        let node = &scan.nodes[self.current];
+        let folder = self.current != 0;
+        let (allocated_title, logical_title) = if folder {
+            ("Folder size on disk", "Folder file size")
+        } else {
+            ("Size on disk", "File size")
+        };
+        let title = match self.metric {
+            Metric::Allocated => allocated_title,
+            Metric::Logical => logical_title,
+        };
+        let previous = self.metric;
+        ui.spacing_mut().interact_size.y = 32.;
+        egui::ComboBox::from_id_salt("area-metric")
+            .selected_text(format!("{title} · {}", self.size(node.size(self.metric))))
+            .width(ui.available_width().min(if folder { 240.0 } else { 208.0 }))
+            .show_ui(ui, |ui| {
+                for (metric, title, size) in [
+                    (Metric::Allocated, allocated_title, node.allocated),
+                    (Metric::Logical, logical_title, node.logical),
+                ] {
+                    ui.selectable_value(
+                        &mut self.metric,
+                        metric,
+                        format!("{title} · {}", self.units.format(size)),
+                    );
+                }
+            })
+            .response
+            .on_hover_text(
+                "Size on disk counts space once for shared hard links. File size counts the \
+                    bytes read at every path. Both include subfolders. Sparse, compressed, \
+                    resident and cloud files can differ between the two measures.",
+            );
+        if previous != self.metric {
+            self.invalidate_metric();
+            self.tree_dirty = true;
+        }
     }
 
     fn map_options(&mut self, ui: &mut egui::Ui) {
         let old = (self.depth, self.minimum);
         let custom = old != (96, 0);
-        let title = if custom {
+        let title = if custom && ui.available_width() > 430. {
             "Map options · Custom"
         } else {
             "Map options"
         };
-        let response = ui.button(title);
+        let response = action(ui, Icon::Sliders, title, Standard);
         egui::Popup::menu(&response)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
@@ -736,6 +1258,14 @@ impl Canopy {
                 .filter(|t| t.id == id && t.kind != treemap::Kind::Aggregate)
             {
                 let block = tile_rect(tile);
+                if block.width().min(block.height()) > 12. {
+                    ui.painter().rect_stroke(
+                        block,
+                        0,
+                        Stroke::new(3.5_f32, BG),
+                        egui::StrokeKind::Inside,
+                    );
+                }
                 ui.painter().rect_stroke(
                     block,
                     0,
@@ -1056,7 +1586,14 @@ impl Canopy {
             let block = tile_rect(tile);
             let heading =
                 Rect::from_min_size(block.min, vec2(block.width(), treemap::HEADER_HEIGHT));
-            mesh.add_colored_rect(heading, FOLDER_HEADER);
+            mesh.add_colored_rect(
+                heading,
+                if tile.depth == 1 {
+                    FOLDER_HEADER
+                } else {
+                    RAISED
+                },
+            );
             mesh.add_colored_rect(
                 Rect::from_min_size(
                     egui::pos2(block.left(), heading.bottom() - 1.0),
@@ -1097,12 +1634,17 @@ impl Canopy {
                         painter,
                         &node.name,
                         &self.size(tile.size),
-                        block.width() - 8.0,
-                        FontId::proportional(12.0),
+                        block.width() - 14.0,
+                        if tile.depth == 1 {
+                            emphasis(13.)
+                        } else {
+                            FontId::proportional(12.5)
+                        },
                         TEXT,
                     ) {
                         labels.push(egui::Shape::galley(
-                            block.min + vec2(5.0 + x, 1.0),
+                            block.min
+                                + vec2(7.0 + x, (treemap::HEADER_HEIGHT - galley.size().y) * 0.5),
                             galley,
                             TEXT,
                         ));
@@ -1130,25 +1672,51 @@ impl Canopy {
             }
             // Full names identify files; repeated short prefixes do not.
             // Small tiles still expose their full details immediately on hover.
-            if block.width() < 104.0 || block.height() < 30.0 {
+            if block.width() < 76. || block.height() < 29. {
                 continue;
             }
             let fill = muted_tile(file_color(&node.name), block.area());
             let ink = tile_ink(fill);
-            let title = node.name.clone();
-            let galley = painter.layout_no_wrap(title, FontId::proportional(12.0), ink);
-            if galley.size().x > block.width() - 10.0 {
+            let roomy = block.width() >= 142. && block.height() >= 78.;
+            let padding = if roomy { 9. } else { 5. };
+            let available = block.width() - 2. * padding;
+            let mut title = painter.layout_no_wrap(
+                node.name.clone(),
+                emphasis(if roomy { 14. } else { 12. }),
+                ink,
+            );
+            if title.size().x > available && roomy {
+                title = painter.layout_no_wrap(node.name.clone(), emphasis(12.), ink);
+            }
+            if title.size().x > available && block.height() >= 66. {
+                // Keep the extension with its stem. Prefer a balanced break
+                // after a separator over leaving ".zip" alone on a line.
+                let mut name = node.name.clone();
+                let mid = name.len() / 2;
+                if let Some((split, c)) = name
+                    .char_indices()
+                    .filter(|(i, c)| *i > 0 && matches!(*c, '_' | '-' | ' ') && *i + 1 < name.len())
+                    .min_by_key(|(i, _)| i.abs_diff(mid))
+                {
+                    name.insert(split + c.len_utf8(), '\n');
+                }
+                let mut job = egui::text::LayoutJob::simple(name, emphasis(12.), ink, available);
+                job.wrap.max_rows = 2;
+                title = painter.layout_job(job);
+            }
+            if title.elided
+                || title.size().x > available
+                || title.size().y + 2. * padding > block.height()
+            {
                 continue;
             }
-            let at = block.min + vec2(5.0, 3.0);
-            labels.push(egui::Shape::galley(at, galley, ink));
-            if block.height() >= 48.0 {
-                let galley =
-                    painter.layout_no_wrap(self.size(tile.size), FontId::monospace(12.0), ink);
-                let at = block.min + vec2(5.0, 19.0);
-                if galley.size().x <= block.width() - 10.0 {
-                    labels.push(egui::Shape::galley(at, galley, ink));
-                }
+            let at = block.min + vec2(padding, padding - 1.);
+            let below = at + vec2(0., title.size().y + 1.);
+            labels.push(egui::Shape::galley(at, title, ink));
+            let font = FontId::proportional(if roomy { 16. } else { 13. });
+            let size = painter.layout_no_wrap(self.size(tile.size), font, ink);
+            if size.size().x <= available && below.y + size.size().y < block.bottom() - 3. {
+                labels.push(egui::Shape::galley(below, size, ink));
             }
         }
         (mesh, labels)
@@ -1168,7 +1736,7 @@ impl Canopy {
         let (bar, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), 4.0), Sense::hover());
         draw_breakdown(ui, bar, &totals, total);
-        response.on_hover_text("Area follows the selected size metric. Colors identify file types. Click a type to isolate it; click it again or All types to clear.");
+        response.on_hover_text("Area follows the size measure. Click a type to isolate it. Click it again or All types to clear.");
         let matching = self
             .weights
             .as_ref()
@@ -1176,7 +1744,11 @@ impl Canopy {
             .map(|weights| format!("{} matching", self.size(weights[self.current])));
         let show_matching = matching.is_some() && ui.available_width() >= 950.0;
         let reserved = if show_matching { 240.0 } else { 100.0 };
-        let font = FontId::proportional(12.0);
+        let font = FontId::proportional(if ui.available_width() > 830. {
+            13.5
+        } else {
+            12.0
+        });
         let full_width = Category::ALL
             .iter()
             .map(|category| {
@@ -1206,6 +1778,7 @@ impl Canopy {
                     .layout_no_wrap(title.into(), font.clone(), TEXT);
                 let width = galley.size().x + 22.0;
                 let (rect, response) = ui.allocate_exact_size(vec2(width, 24.0), Sense::click());
+                let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                 let active = self.category == Some(*category);
                 let color = category_color(*category);
                 if active || response.hovered() {
@@ -1295,22 +1868,23 @@ impl Canopy {
     fn selection_strip(&mut self, ui: &mut egui::Ui, scan: &Arc<Scan>) {
         let id = self.selected.unwrap_or(self.current);
         let node = &scan.nodes[id];
+        let path = scan.path(id);
+        let path_text = path.display().to_string();
         egui::Frame::new()
             .fill(PANEL)
             .stroke(Stroke::new(1.0_f32, BORDER))
-            .corner_radius(6)
-            .inner_margin(egui::Margin::symmetric(8, 4))
+            .corner_radius(8)
+            .inner_margin(egui::Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let name_width = (ui.available_width() - 250.0).max(120.0);
+                    let name_width = (ui.available_width() - 282.0).max(120.0);
                     ui.allocate_ui_with_layout(
-                        vec2(name_width, 20.0),
+                        vec2(name_width, 30.0),
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
                             ui.label(
                                 RichText::new(self.size(node.size(self.metric)))
-                                    .monospace()
-                                    .size(12.0),
+                                    .font(emphasis(14.)),
                             );
                             ui.with_layout(
                                 egui::Layout::left_to_right(egui::Align::Center),
@@ -1324,21 +1898,34 @@ impl Canopy {
                                             file_color(&node.name)
                                         },
                                     );
-                                    ui.add(
-                                        egui::Label::new(RichText::new(&node.name).strong())
-                                            .truncate(),
-                                    )
-                                    .on_hover_text(scan.path(id).display().to_string());
+                                    let mut job = egui::text::LayoutJob::simple(
+                                        path_text.clone(),
+                                        emphasis(14.),
+                                        TEXT,
+                                        ui.available_width(),
+                                    );
+                                    job.wrap.max_rows = 1;
+                                    let galley = ui.painter().layout_job(job);
+                                    let label = if galley.elided && id != 0 {
+                                        egui::Label::new(
+                                            RichText::new(format!("…\\{}", node.name))
+                                                .font(emphasis(14.)),
+                                        )
+                                        .truncate()
+                                    } else {
+                                        egui::Label::new(galley)
+                                    };
+                                    ui.add(label).on_hover_text(&path_text);
                                 },
                             );
                         },
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Show in Explorer").clicked() {
-                            reveal(&scan.path(id));
+                        if action(ui, Icon::Folder, "Show in Explorer", Standard).clicked() {
+                            reveal(&path);
                         }
-                        if ui.small_button("Copy path").clicked() {
-                            ui.ctx().copy_text(scan.path(id).display().to_string());
+                        if action(ui, Icon::Copy, "Copy path", Quiet).clicked() {
+                            ui.ctx().copy_text(path_text);
                         }
                     });
                 });
@@ -1407,7 +1994,10 @@ impl Canopy {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K)) {
             self.search_focus = true;
         }
-        if ctx.wants_keyboard_input() {
+        if self.search_focus {
+            self.show_drives = false;
+        }
+        if self.show_drives || ctx.wants_keyboard_input() {
             return;
         }
         let Some(scan) = self.scan.clone() else {
@@ -1446,45 +2036,190 @@ impl Canopy {
     }
 
     fn status(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("status").exact_height(36.0).frame(egui::Frame::new().fill(PANEL).inner_margin(egui::Margin::symmetric(12,5))).show(ctx,|ui| {ui.horizontal(|ui| {
-            if let Some(job)=&self.io_job {
-                ui.spinner(); ui.label(format!("{} · {} bytes",job.label,count(job.progress.metadata_bytes.load(Ordering::Relaxed))));
-                if ui.add_enabled(!job.progress.cancelled(), egui::Button::new("Cancel job")).clicked() { job.progress.cancel.store(true,Ordering::Relaxed); }
-                ctx.request_repaint_after(Duration::from_millis(50));
-            }
-            if self.scan_stale {ui.label(RichText::new("Out of date · Rescan").color(AMBER));}
-            if self.receiver.is_some() {
-                ui.spinner();let phase=self.progress.phase.load(Ordering::Relaxed);
-                ui.label(RichText::new(format!("{} · {:.1}s · {} files",match phase {1=>"Reading index",2=>"Building tree",3=>"Loading snapshot",_=>"Scanning"},self.started.elapsed().as_secs_f64(),count(self.progress.files.load(Ordering::Relaxed)))).size(12.0));
-                if let Some(fraction)=self.scan_fraction() {ui.add(egui::ProgressBar::new(fraction).desired_width(140.0).desired_height(8.0).text(RichText::new(format!("{:.0}%",fraction*100.0)).size(10.0)));}
-                ctx.request_repaint_after(Duration::from_millis(100));
-            } else if let Some(scan)=self.scan.clone() {
-                ui.label(RichText::new(result_state(&scan)).size(12.0).color(if scan.stats.cancelled {AMBER}else{MUTED}));
-                ui.menu_button("Scan notes",|ui| {
-                    ui.set_max_width(420.0);
-                    ui.label(brand::RELEASE_LABEL);
-                    ui.label(format!("{} · {:.2}s",result_state(&scan),scan.stats.elapsed_seconds));
-                    if let Some(timing) = &scan.stats.mft_timings {
-                        ui.label(format!("Captured scan timing · {} index attempt(s)", timing.index_attempts));
-                        ui.label(format!("Index reads: {:.2}s · Parsing/validation: {:.2}s", timing.index_io_seconds, timing.parse_seconds));
-                        ui.label(format!("External lists: {:.2}s · Extension merge: {:.2}s", timing.external_list_seconds, timing.extension_merge_seconds));
-                        ui.label(format!("Tree: {:.2}s · Bootstrap: {:.2}s", timing.tree_seconds, timing.bootstrap_seconds));
-                    }
-                    if !is_saved_scan(&scan) && let Some(at)=self.loaded_at {
-                        ui.label(if at.elapsed().as_secs()<60 {"Scanned just now".into()}else{format!("Scanned {} min ago",at.elapsed().as_secs()/60)});
-                    }
-                    ui.separator();
-                    ui.label("Diskvale requires administrator access at launch. NTFS drives use the experimental MFT index reader; exFAT/FAT32 drives use a read-only folder scan.");
-                    ui.label(format!("Scan engine: {}", scan.stats.engine));
-                    ui.label("The index reader is experimental: matched whole-drive accuracy and speed validation remains pending.");
-                    ui.separator();
-                    ui.label(format!("{} read errors · {} shared links · {} unknown allocations",count(scan.stats.errors),count(scan.stats.shared_links),count(scan.stats.unknown_allocations)));
-                    for notice in &scan.stats.notices {ui.separator();ui.label(notice);}
-                    if let Some(space)=&scan.stats.volume_space {ui.separator();ui.label(format!("Free space changed by {} during the scan. Outside indexed files is a remainder, not a proven NTFS-metadata total.",self.size(space.free.abs_diff(space.free_at_start))));}
-                    if let Some(delta)=self.delta(&scan,0) {ui.separator();ui.label(format!("Change vs saved scan: {}{}",if delta<0 {"−"}else{"+"},self.size(delta.unsigned_abs().min(u64::MAX as u128) as u64)));}
+        egui::TopBottomPanel::bottom("status")
+            .exact_height(36.)
+            .frame(
+                egui::Frame::new()
+                    .fill(PANEL)
+                    .inner_margin(egui::Margin::symmetric(18, 4)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    self.status_contents(ui, ctx);
                 });
-            } else {ui.label(RichText::new(brand::READY_LABEL).size(12.0).color(MUTED));}
-        });});
+            });
+    }
+
+    fn status_contents(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let (dot, _) = ui.allocate_exact_size(vec2(8., 8.), Sense::hover());
+        let caution = self.scan_stale
+            || self.scan_error.is_some()
+            || self.scan.as_ref().is_some_and(|s| s.stats.cancelled);
+        ui.painter()
+            .circle_filled(dot.center(), 3.5, if caution { AMBER } else { ACCENT });
+        if let Some(job) = &self.io_job {
+            ui.spinner();
+            ui.label(format!(
+                "{} · {} bytes",
+                job.label,
+                count(job.progress.metadata_bytes.load(Ordering::Relaxed))
+            ));
+            if ui
+                .add_enabled(!job.progress.cancelled(), egui::Button::new("Cancel job"))
+                .clicked()
+            {
+                job.progress.cancel.store(true, Ordering::Relaxed);
+            }
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
+        if self.scan_stale {
+            ui.label(
+                RichText::new("Out of date · Rescan")
+                    .size(12.5)
+                    .color(AMBER),
+            );
+        }
+        if self.receiver.is_some() {
+            ui.spinner();
+            let phase = self.progress.phase.load(Ordering::Relaxed);
+            ui.label(
+                RichText::new(format!(
+                    "{} · {:.1}s · {} files",
+                    match phase {
+                        1 => "Reading index",
+                        2 => "Building tree",
+                        3 => "Loading snapshot",
+                        _ => "Scanning",
+                    },
+                    self.started.elapsed().as_secs_f64(),
+                    count(self.progress.files.load(Ordering::Relaxed))
+                ))
+                .size(12.0),
+            );
+            if let Some(fraction) = self.scan_fraction() {
+                ui.add(
+                    egui::ProgressBar::new(fraction)
+                        .fill(ACCENT)
+                        .desired_width(120.)
+                        .desired_height(7.),
+                );
+                ui.label(RichText::new(format!("{:.0}%", fraction * 100.)).size(12.));
+            }
+            ctx.request_repaint_after(Duration::from_millis(100));
+        } else if let Some(scan) = self.scan.clone() {
+            ui.label(
+                RichText::new(result_state(&scan))
+                    .size(12.0)
+                    .color(if scan.stats.cancelled { AMBER } else { MUTED }),
+            );
+            ui.menu_button("Scan notes", |ui| {
+                self.scan_notes(ui, &scan);
+            });
+        } else {
+            ui.label(RichText::new(brand::READY_LABEL).size(12.5).color(MUTED));
+        }
+        if ui.available_width() < 150. {
+            return;
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if let Some(scan) = &self.scan {
+                ui.label(RichText::new("Recycle Bin").size(12.5).color(MUTED))
+                    .on_hover_text(
+                        "Delete actions use the Recycle Bin. If Windows cannot recycle \
+                an item, permanent deletion requires a separate confirmation.",
+                    );
+                Icon::Shield.show(ui, 15., MUTED);
+                if ui.available_width() > 240. {
+                    ui.separator();
+                    ui.label(
+                        RichText::new(format!(
+                            "{} files  ·  {} folders",
+                            count(scan.stats.files),
+                            count(scan.stats.folders)
+                        ))
+                        .color(MUTED)
+                        .size(12.5),
+                    );
+                }
+            } else {
+                ui.label(
+                    RichText::new("NTFS   ·   exFAT   ·   FAT32")
+                        .color(MUTED)
+                        .size(12.5),
+                );
+            }
+        });
+    }
+
+    fn scan_notes(&self, ui: &mut egui::Ui, scan: &Scan) {
+        ui.set_max_width(420.0);
+        ui.label(brand::RELEASE_LABEL);
+        ui.label(format!(
+            "{} · {:.2}s",
+            result_state(scan),
+            scan.stats.elapsed_seconds
+        ));
+        if let Some(timing) = &scan.stats.mft_timings {
+            ui.label(format!(
+                "Captured scan timing · {} index attempt(s)",
+                timing.index_attempts
+            ));
+            ui.label(format!(
+                "Index reads: {:.2}s · Parsing/validation: {:.2}s",
+                timing.index_io_seconds, timing.parse_seconds
+            ));
+            ui.label(format!(
+                "External lists: {:.2}s · Extension merge: {:.2}s",
+                timing.external_list_seconds, timing.extension_merge_seconds
+            ));
+            ui.label(format!(
+                "Tree: {:.2}s · Bootstrap: {:.2}s",
+                timing.tree_seconds, timing.bootstrap_seconds
+            ));
+        }
+        if !is_saved_scan(scan)
+            && let Some(at) = self.loaded_at
+        {
+            ui.label(if at.elapsed().as_secs() < 60 {
+                "Scanned just now".into()
+            } else {
+                format!("Scanned {} min ago", at.elapsed().as_secs() / 60)
+            });
+        }
+        ui.separator();
+        ui.label(
+            "Diskvale requires administrator access at launch. NTFS drives use the experimental \
+        MFT index reader. exFAT and FAT32 drives use a read-only folder scan.",
+        );
+        ui.label(format!("Scan engine: {}", scan.stats.engine));
+        ui.label("The index reader is experimental: matched whole-drive accuracy and speed validation remains pending.");
+        ui.separator();
+        ui.label(format!(
+            "{} read errors · {} shared links · {} unknown allocations",
+            count(scan.stats.errors),
+            count(scan.stats.shared_links),
+            count(scan.stats.unknown_allocations)
+        ));
+        for notice in &scan.stats.notices {
+            ui.separator();
+            ui.label(notice);
+        }
+        if let Some(space) = &scan.stats.volume_space {
+            ui.separator();
+            ui.label(format!(
+                "Free space changed by {} during the scan. Space outside indexed files \
+                can include filesystem metadata and other unindexed data.",
+                self.size(space.free.abs_diff(space.free_at_start))
+            ));
+        }
+        if let Some(delta) = self.delta(scan, 0) {
+            ui.separator();
+            ui.label(format!(
+                "Change vs saved scan: {}{}",
+                if delta < 0 { "−" } else { "+" },
+                self.size(delta.unsigned_abs().min(u64::MAX as u128) as u64)
+            ));
+        }
     }
 
     pub(super) fn render(&mut self, ctx: &egui::Context) {
@@ -1506,58 +2241,99 @@ impl Canopy {
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && self.receiver.is_some() {
             self.progress.cancel.store(true, Ordering::Relaxed);
         }
-        self.header(ctx);
+        title_bar::show(ctx, |ui| self.toolbar(ui, ctx));
         self.status(ctx);
-        self.sidebar(ctx);
+        if !self.show_drives {
+            self.sidebar(ctx);
+        }
         self.filters(ctx);
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(10)).show(ctx,|ui| {
-            if let Some(error)=self.scan_error.clone() {
-                let (text,needs_admin)=friendly_error(&error,self.elevated);
-                self.notice(ui,&text,needs_admin,true);
-            } else if !self.message.is_empty() {
-                let text=self.message.clone();
-                self.notice(ui,&text,false,false);
-            }
-            if let Some(scan)=self.scan.clone() {
-                self.actions(ui,&scan);
-                if let Some(error)=Query::parse(&self.query).error {ui.label(RichText::new(error).color(AMBER));}
-                let breakdown_height=36.0;
-                let selection_height=34.0;
-                let available=(ui.available_height()-breakdown_height-selection_height-12.0).max(60.0);
-                if self.view==View::Folders {self.map(ui,&scan,available);}
-                else {ui.allocate_ui_with_layout(vec2(ui.available_width(),available),egui::Layout::top_down(egui::Align::Min),|ui| {
-                    ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
-                    self.table(ui,&scan,(available-28.0).max(40.0));
-                });}
-                ui.add_space(4.0);self.breakdown(ui,&scan);ui.add_space(4.0);self.selection_strip(ui,&scan);
-            } else {
-                ui.add_space((ui.available_height()*0.23).min(140.0));
-                ui.vertical_centered(|ui| {
-                    let (rect,_)=ui.allocate_exact_size(vec2(90.0,70.0),Sense::hover());
-                    for (x,y,w,h,category) in [(0.,0.,52.,70.,Category::Media),(52.,0.,38.,32.,Category::Archives),(52.,32.,20.,38.,Category::Data),(72.,32.,18.,38.,Category::Applications)] {ui.painter().rect_filled(Rect::from_min_size(rect.min+vec2(x,y),vec2(w,h)),0,category_color(category));}
-                    ui.add_space(18.0);ui.label(RichText::new(if self.receiver.is_some(){"Preparing your space map…"}else{"See your whole drive at a glance."}).size(26.0).strong());
-                    ui.label(RichText::new("Every file. One map. A clear picture of your space.").size(15.0).color(MUTED));ui.add_space(18.0);
-                    if self.receiver.is_some(){
-                        match self.scan_fraction() {
-                            Some(fraction)=>{ui.add(egui::ProgressBar::new(fraction).desired_width(320.0).text(format!("{:.0}%",fraction*100.0)));}
-                            None=>{ui.spinner();}
-                        }
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(BG)
+                    .inner_margin(egui::Margin::symmetric(16, 10)),
+            )
+            .show(ctx, |ui| {
+                if let Some(error) = self.scan_error.clone() {
+                    let (text, needs_admin) = friendly_error(&error, self.elevated);
+                    self.notice(ui, &text, needs_admin, true);
+                } else if !self.message.is_empty() {
+                    let text = self.message.clone();
+                    self.notice(ui, &text, false, false);
+                }
+                if let Some(scan) = self.scan.clone()
+                    && !self.show_drives
+                {
+                    self.actions(ui, &scan);
+                    if let Some(error) = Query::parse(&self.query).error {
+                        ui.label(RichText::new(error).color(AMBER));
                     }
-                    else {
-                        if ui.add(egui::Button::new(RichText::new(format!("Scan {}",self.path)).color(BG).strong()).fill(ACCENT).min_size(vec2(150.0,36.0))).clicked(){self.start_scan(ctx.clone());}
-                        if ui.button("Open saved scan…").clicked() && let Some(path)=rfd::FileDialog::new().add_filter("Diskvale snapshot",&["json"]).pick_file(){self.load_scan(ctx.clone(),path);}
+                    let breakdown_height = 36.0;
+                    let selection_height = 46.0;
+                    let available =
+                        (ui.available_height() - breakdown_height - selection_height - 16.0)
+                            .max(60.0);
+                    if self.view == View::Folders {
+                        self.map(ui, &scan, available);
+                    } else {
+                        ui.allocate_ui_with_layout(
+                            vec2(ui.available_width(), available),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
+                                self.table(ui, &scan, (available - 36.0).max(40.0));
+                            },
+                        );
                     }
-                    ui.add_space(10.0);ui.label(RichText::new("NTFS · exFAT · FAT32 · Internal or external drives").size(12.0).color(MUTED));
-                    if !self.elevated && self.receiver.is_none() {
-                        ui.add_space(6.0);
-                        ui.label(RichText::new("Diskvale requires administrator access to open.").size(12.0).color(MUTED));
-                        if ui.button("Relaunch as admin").on_hover_text("Opens a new Diskvale window after the Windows prompt. No scan starts automatically.").clicked() {self.relaunch_as_admin();}
-                    }
-                });
-            }
-        });
+                    ui.add_space(6.0);
+                    self.breakdown(ui, &scan);
+                    ui.add_space(6.0);
+                    self.selection_strip(ui, &scan);
+                } else {
+                    self.overview(ui);
+                }
+            });
         self.delete_dialog(ctx);
+        title_bar::resize(ctx);
     }
+}
+
+fn quick_guide(ui: &mut egui::Ui) {
+    let response = action(ui, Icon::Help, "Quick guide", Quiet);
+    egui::Popup::menu(&response).show(guide_contents);
+}
+fn guide_contents(ui: &mut egui::Ui) {
+    ui.set_width(332.);
+    ui.label(RichText::new("Exploring a drive").font(emphasis(17.)));
+    ui.label(
+        "Pick a drive and click Scan. Diskvale reads its file index or folder metadata locally.",
+    );
+    ui.separator();
+    for (icon, title, description) in [
+        (
+            Icon::Map,
+            "Map",
+            "Larger tiles use more space. Hover to inspect a file and double-click to open its folder.",
+        ),
+        (
+            Icon::Files,
+            "Files",
+            "Sort by size on disk, file size or date modified.",
+        ),
+        (
+            Icon::Types,
+            "Types",
+            "Click an extension to see its files. Select a color below any view to filter by category.",
+        ),
+    ] {
+        ui.horizontal(|ui| {
+            icon.show(ui, 16., ACCENT);
+            ui.label(RichText::new(title).font(emphasis(14.)));
+        });
+        ui.label(RichText::new(description).color(MUTED));
+    }
+    ui.separator();
+    ui.label("Ctrl+K focuses search. Try ext:mp4 >1GB or older:1y. Backspace moves up a folder.");
 }
 
 /// Visible provenance comes from runtime state, never from snapshot notices.
@@ -1579,7 +2355,7 @@ fn result_state(scan: &Scan) -> &'static str {
 /// Folder outlines in the map: dark enough to read against every category colour.
 const FOLDER_EDGE: Color32 = Color32::from_rgb(12, 16, 20);
 /// Neutral header bands separate folder names from colored file content.
-const FOLDER_HEADER: Color32 = Color32::from_rgb(30, 40, 48);
+const FOLDER_HEADER: Color32 = Color32::from_rgb(37, 49, 65);
 /// Largest number of children the folder tree lists per directory.
 const TREE_FANOUT: usize = 256;
 
@@ -1620,7 +2396,7 @@ fn tile_edge(fill: Color32) -> Color32 {
 }
 
 /// An opaque, nine-vertex cushion stays in the cached fill mesh. The center is
-/// the category color; corners darken by 14%, with a gentler edge midpoint.
+/// the category color with a slight falloff towards its edges.
 fn add_cushion(mesh: &mut egui::Mesh, block: Rect, fill: Color32) {
     let tone = |factor: f32| {
         Color32::from_rgb(
@@ -1636,8 +2412,8 @@ fn add_cushion(mesh: &mut egui::Mesh, block: Rect, fill: Color32) {
         for (column, x) in xs.into_iter().enumerate() {
             let factor = match (row == 1, column == 1) {
                 (true, true) => 1.0,
-                (true, false) | (false, true) => 0.94,
-                (false, false) => 0.86,
+                (true, false) | (false, true) => 0.975,
+                (false, false) => 0.93,
             };
             mesh.vertices.push(egui::epaint::Vertex {
                 pos: egui::pos2(x, y),
@@ -1893,7 +2669,7 @@ fn name_and_size(
     font: FontId,
     ink: Color32,
 ) -> Vec<(f32, Arc<egui::Galley>)> {
-    let suffix = painter.layout_no_wrap(format!(" · {size}"), font.clone(), ink);
+    let suffix = painter.layout_no_wrap(format!(" · {size}"), font.clone(), MUTED);
     let full = painter.layout_no_wrap(name.to_owned(), font.clone(), ink);
     let one_row = |text: String, width: f32| {
         let mut job = egui::text::LayoutJob::simple(text, font.clone(), ink, width.max(1.0));
@@ -2437,6 +3213,7 @@ mod tests {
             tree_pages: HashMap::new(),
             path: "C:\\".into(),
             scan: scan.map(Arc::new),
+            show_drives: false,
             current: 0,
             selected: Some(4),
             metric: Metric::Allocated,
@@ -2747,6 +3524,115 @@ mod tests {
         }
     }
 
+    /// Feed a complete pointer gesture through the actual title bar and toolbar.
+    fn window_gesture(
+        size: egui::Vec2,
+        maximized: bool,
+        scan: Option<Scan>,
+        start: egui::Pos2,
+        end: egui::Pos2,
+        clicks: usize,
+    ) -> Vec<egui::ViewportCommand> {
+        let ctx = egui::Context::default();
+        configure_ui(&ctx);
+        let mut app = app(scan);
+        let mut commands = vec![];
+        let mut run = |events| {
+            let mut input = frame_input(size, events);
+            input
+                .viewports
+                .get_mut(&egui::ViewportId::ROOT)
+                .unwrap()
+                .maximized = Some(maximized);
+            let output = ctx.run(input, |ctx| app.render(ctx));
+            commands.extend_from_slice(&output.viewport_output[&egui::ViewportId::ROOT].commands);
+        };
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        run(vec![]);
+        run(vec![]);
+        for _ in 0..clicks {
+            run(vec![egui::Event::PointerMoved(start), button(start, true)]);
+            run(vec![egui::Event::PointerMoved(end)]);
+            run(vec![button(end, false)]);
+        }
+        commands
+    }
+
+    #[test]
+    fn title_bar_controls_operate_in_both_window_sizes() {
+        use egui::ViewportCommand::*;
+        for size in [vec2(1050., 700.), vec2(1400., 900.)] {
+            for (inset, maximized, expected) in [
+                (118., false, Minimized(true)),
+                (74., false, Maximized(true)),
+                (74., true, Maximized(false)),
+                (30., false, Close),
+            ] {
+                let p = egui::pos2(size.x - inset, 31.);
+                assert_eq!(
+                    window_gesture(size, maximized, Some(fixture()), p, p, 1),
+                    [expected]
+                );
+            }
+            let p = egui::pos2(80., 31.);
+            for maximized in [false, true] {
+                assert_eq!(
+                    window_gesture(size, maximized, None, p, p, 2),
+                    [Maximized(!maximized)]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn title_bar_moves_from_brand_and_free_space_but_not_search_or_buttons() {
+        use egui::ViewportCommand::StartDrag;
+        let drag = |x, scan| {
+            let p = egui::pos2(x, 31.);
+            window_gesture(vec2(1400., 900.), false, scan, p, p + vec2(45., 0.), 1)
+        };
+        assert_eq!(drag(80., Some(fixture())), [StartDrag]);
+        assert_eq!(drag(500., None), [StartDrag]);
+        assert_eq!(drag(825., Some(fixture())), [StartDrag]);
+        for x in [190., 355., 1050.] {
+            assert!(drag(x, Some(fixture())).is_empty());
+        }
+    }
+
+    #[test]
+    fn window_edges_resize_only_when_restored() {
+        use egui::{ResizeDirection::*, ViewportCommand::BeginResize, pos2};
+        let size = vec2(1050., 700.);
+        for (x, y, edge) in [
+            (1., 1., NorthWest),
+            (500., 1., North),
+            (1049., 1., NorthEast),
+            (1., 300., West),
+            (1049., 300., East),
+            (1048., 31., East),
+            (1020., 4., North),
+            (1., 699., SouthWest),
+            (500., 699., South),
+            (1049., 699., SouthEast),
+        ] {
+            let p = pos2(x, y);
+            assert_eq!(
+                window_gesture(size, false, None, p, p, 1),
+                [BeginResize(edge)]
+            );
+        }
+        let p = pos2(1049., 1.);
+        assert_eq!(
+            window_gesture(size, true, None, p, p, 1),
+            [egui::ViewportCommand::Close]
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn refreshed_exfat_drive_can_be_selected_without_starting_a_scan() {
@@ -2777,6 +3663,173 @@ mod tests {
             assert!(texts(&output).iter().any(|(text, _, _)| text == "exFAT"));
         }
     }
+    #[cfg(windows)]
+    #[test]
+    fn overview_rows_select_supported_drives_without_starting_work() {
+        for size in [vec2(1050., 700.), vec2(1400., 900.)] {
+            let ctx = egui::Context::default();
+            configure_ui(&ctx);
+            let mut app = app(None);
+            app.elevated = true;
+            app.drives = [
+                ("C:\\", "NTFS"),
+                ("D:\\", "exFAT"),
+                ("E:\\", "ReFS"),
+                ("F:\\", "FAT32"),
+            ]
+            .into_iter()
+            .map(|(root, filesystem)| scanner::windows::Drive {
+                root: root.into(),
+                label: "Data".into(),
+                filesystem: filesystem.into(),
+                total: 100_000,
+                free: 20_000,
+                serial: 123,
+            })
+            .collect();
+            let output = settle(&ctx, &mut app, size);
+            let fourth = texts(&output)
+                .into_iter()
+                .find(|(text, _, _)| text == "FAT32")
+                .unwrap()
+                .1;
+            assert!(fourth.bottom() < size.y - 36.);
+            click_label(&ctx, &mut app, size, "Data (D:)");
+            assert_eq!(app.path, "D:\\");
+            click_label(&ctx, &mut app, size, "Data (E:)");
+            assert_eq!(app.path, "D:\\");
+            assert!(app.receiver.is_none() && app.scan.is_none());
+            let results = settle(&ctx, &mut app, size);
+            assert!(texts(&results).iter().any(|(t, _, _)| t == "Scan D:\\"));
+        }
+    }
+
+    #[test]
+    fn drives_round_trip_keeps_search_selection_and_current_results() {
+        let size = vec2(1050., 700.);
+        let ctx = egui::Context::default();
+        configure_ui(&ctx);
+        let mut app = app(Some(fixture()));
+        app.navigate(4);
+        app.select(5);
+        app.query = "capture".into();
+        app.view = View::Largest;
+        let original = app.scan.clone().unwrap();
+        #[cfg(windows)]
+        let (_sender, receiver) = mpsc::channel();
+        #[cfg(windows)]
+        {
+            app.drive_receiver = Some(receiver);
+        }
+        click_label(&ctx, &mut app, size, "Drives");
+        assert!(app.show_drives);
+        click_label(&ctx, &mut app, size, "Back to results");
+        assert!(!app.show_drives);
+        assert!(Arc::ptr_eq(&original, app.scan.as_ref().unwrap()));
+        assert!(app.view == View::Largest);
+        assert_eq!((app.current, app.selected), (4, Some(5)));
+        assert_eq!(app.query, "capture");
+        assert!(app.receiver.is_none() && !app.scan_stale);
+        app.show_drives = true;
+        app.install_scan(fixture());
+        assert!(!app.show_drives);
+    }
+
+    #[test]
+    fn widest_sidebar_leaves_room_for_actions_and_the_selected_filename() {
+        let size = vec2(1050., 700.);
+        let ctx = egui::Context::default();
+        configure_ui(&ctx);
+        let id = egui::Id::new("sidebar");
+        ctx.data_mut(|d| {
+            d.insert_persisted(
+                id,
+                egui::containers::panel::PanelState {
+                    rect: Rect::from_min_size(egui::Pos2::ZERO, vec2(440., 602.)),
+                },
+            )
+        });
+        let mut scan = fixture();
+        scan.nodes[1].name = "Deeply nested path ".repeat(16);
+        let mut app = app(Some(scan));
+        app.navigate(4);
+        app.depth = 2;
+        app.select(5);
+        for view in [View::Folders, View::Largest, View::Types] {
+            app.view = view;
+            let frame = settle(&ctx, &mut app, size);
+            let labels = texts(&frame);
+            let get = |name: &str| {
+                labels
+                    .iter()
+                    .find(|(text, _, _)| text == name)
+                    .unwrap_or_else(|| panic!("Missing {name}"))
+                    .1
+            };
+            assert!(get("Map").left() >= 440.);
+            assert!(get("Types").right() < get("Folder size on disk · 69.79 GB").left());
+            assert!(get("…\\capture.mp4").right() < get("Copy path").left());
+            assert!(get("Show in Explorer").right() < size.x);
+            for (text, rect, _) in &labels {
+                if rect.top() > size.y - 90. && rect.bottom() <= size.y - 36. {
+                    assert!(rect.right() <= size.x, "{text} went off screen at {rect:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn quick_guide_and_file_actions_fit_in_compact_mode() {
+        let size = vec2(1050., 700.);
+        for (label, expected) in [
+            ("Quick guide", "Exploring a drive"),
+            ("Open / save", "Compare snapshot…"),
+        ] {
+            let ctx = egui::Context::default();
+            configure_ui(&ctx);
+            let mut app = app(Some(fixture()));
+            click_label(&ctx, &mut app, size, label);
+            let output = settle(&ctx, &mut app, size);
+            assert!(texts(&output).iter().any(|(text, _, _)| text == expected));
+            for clipped in output.shapes {
+                if let egui::Shape::Text(t) = clipped.shape
+                    && (t.galley.job.text == expected
+                        || t.galley.job.text.starts_with("Ctrl+K focuses"))
+                {
+                    let bounds = t.visual_bounding_rect();
+                    assert!(
+                        clipped.clip_rect.expand(1.).contains_rect(bounds)
+                            && bounds.right() <= size.x
+                            && bounds.bottom() <= size.y,
+                        "{} overflowing: {bounds:?}",
+                        t.galley.job.text
+                    );
+                }
+            }
+            assert!(app.receiver.is_none() && app.io_job.is_none());
+        }
+    }
+
+    #[test]
+    fn selecting_an_extension_opens_filtered_files_and_respects_the_scope() {
+        let size = vec2(1050., 700.);
+        let ctx = egui::Context::default();
+        configure_ui(&ctx);
+        let mut app = app(Some(fixture()));
+        app.navigate(4);
+        app.view = View::Types;
+        app.query = "capture >1GB".into();
+        click_label(&ctx, &mut app, size, ".mp4");
+        settle(&ctx, &mut app, size);
+        assert!(app.view == View::Largest);
+        assert_eq!(app.query, "capture >1GB ext:mp4");
+        assert_eq!(app.current, 4);
+        assert_eq!(app.rows.as_ref(), &[5]);
+        click_label(&ctx, &mut app, size, "Types");
+        click_label(&ctx, &mut app, size, ".mp4");
+        assert_eq!(app.query, "capture >1GB ext:mp4");
+    }
+
     fn center_of(app: &Canopy, id: usize) -> egui::Pos2 {
         tile_rect(app.map_cache.iter().find(|t| t.id == id).unwrap()).center()
     }

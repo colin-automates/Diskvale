@@ -29,7 +29,7 @@ pub struct Tile {
 }
 
 /// Height of the label strip reserved at the top of a headed folder.
-pub const HEADER_HEIGHT: f32 = 18.0;
+pub const HEADER_HEIGHT: f32 = 22.0;
 
 /// Readable folders can have a heading at any depth. The layout also limits
 /// the cumulative heading height along a branch to leave room for its files.

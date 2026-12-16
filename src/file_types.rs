@@ -93,18 +93,18 @@ impl Category {
         }
     }
 
-    /// Muted category hues: blue, gold, green, yellow, violet, orange and grey.
+    /// The map palette is also used by the type key and the file lists.
     /// Grey is reserved for Other, so folders and grouped files never read as a file type.
     pub fn rgb(self) -> [u8; 3] {
         match self {
-            Self::Media => [66, 177, 204],
-            Self::Archives => [220, 143, 60],
-            Self::Documents => [55, 170, 133],
-            Self::Code => [215, 200, 102],
-            Self::Applications => [52, 110, 184],
-            Self::Data => [163, 129, 207],
-            Self::System => [224, 126, 106],
-            Self::Other => [137, 151, 164],
+            Self::Media => [80, 196, 215],
+            Self::Archives => [248, 171, 92],
+            Self::Documents => [79, 200, 150],
+            Self::Code => [224, 214, 112],
+            Self::Applications => [110, 157, 246],
+            Self::Data => [174, 143, 236],
+            Self::System => [245, 137, 132],
+            Self::Other => [148, 163, 184],
         }
     }
 }
